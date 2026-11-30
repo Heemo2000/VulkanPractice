@@ -6,9 +6,16 @@
 #include <vk_mem_alloc.h>
 #include <shaderc/shaderc.hpp>
 
+#include <glm/glm.hpp>
+
 #include<string>
 #include<vector>
 #include<array>
+#include<utility>
+#include "Resources.h"
+#include "NodeWorld.h"
+#include <filesystem>
+#include <tinygltf/tiny_gltf_v3.h>
 
 struct FrameResources
 {
@@ -17,21 +24,49 @@ struct FrameResources
 	VkSemaphore ImageAcquiredSemaphore = VK_NULL_HANDLE;
 };
 
-class SimpleTriangle
+struct GPUImage
+{
+	VkImage Image;
+	VkImageView View;
+	VmaAllocation Allocation = nullptr;
+};
+
+struct GPUBuffer
+{
+	VkBuffer Buffer = VK_NULL_HANDLE;
+	uint64_t DeviceAddress = 0;
+	VmaAllocation Allocation = nullptr;
+};
+
+struct Texture
+{
+	uint32_t ImageID = 0;
+	uint32_t SamplerID = 0;
+};
+
+struct Material
+{
+	glm::vec4 BaseColor = glm::vec4(1, 1, 1, 1);
+	uint32_t TextureIndex = 0;
+};
+
+class Application
 {
 	constexpr static uint32_t VulkanVersion = VK_API_VERSION_1_4;
 	constexpr static VkFormat ExpectedSwapchainFormat = VK_FORMAT_B8G8R8A8_SRGB;
 	constexpr static VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
 	constexpr static uint32_t MaxFramesInFlight = 3;
+	constexpr static size_t MaxTextures = 1024;
 
 public:
-	SimpleTriangle() = delete;
-	SimpleTriangle(const SimpleTriangle& instance) = delete;
-	SimpleTriangle(const SimpleTriangle&& instance) = delete;
-	SimpleTriangle(uint32_t width, uint32_t height);
+	Application() = delete;
+	Application(const Application& instance) = delete;
+	Application(const Application&& instance) = delete;
+	Application(uint32_t width, uint32_t height);
 
 public:
 	bool Initialize();
+	bool LoadData();
 	void Run();
 	void Shutdown();
 
@@ -61,6 +96,24 @@ private:
 	bool CreateSyncResources();
 	bool CreateCommandBuffers();
 
+	VkCommandBuffer StartTransientCommandBuffer();
+	std::pair<uint32_t, GPUBuffer> CreateImage(VkCommandBuffer commandBuffer, unsigned char* imageData, uint32_t width, uint32_t height, int channels);
+	void SubmitTransientCommandBuffer(VkCommandBuffer commandBuffer);
+
+
+	GPUBuffer CreateBuffer(VkBufferUsageFlags usage, size_t byteSize, bool mappable, VmaMemoryUsage memoryUsage);
+	void MapCopyBufferData(const GPUBuffer& buffer, size_t bufferOffset, void* data, size_t byteSize);
+
+	void LoadGLTF(const std::string& fileFolder, const std::string& fileName);
+	std::vector<Image> LoadImages(tg3_model model, std::filesystem::path imagesDirPath);
+	std::vector<uint32_t> UploadImages(const std::vector<Image> images);
+
+	std::vector<uint32_t> LoadSamplers(const tg3_model &model);
+	std::vector<uint32_t> LoadTextures(const tg3_model& model, const std::vector<uint32_t>& imageIDs, const std::vector<uint32_t>& samplerIDs);
+	std::vector<uint32_t> LoadMaterials(const tg3_model& model, const std::vector<uint32_t> textureIDs);
+	std::vector<uint32_t> LoadModels(const tg3_model& model, const std::vector<uint32_t> materialIDs);
+
+	uint32_t ImportNode(NodeWorld& nodeWorld, const tg3_model& model, int32_t nodeIndex, uint32_t parentID, uint32_t previousSiblingID, std::vector<uint32_t>& meshIDs);
 private:
 	uint32_t m_Width;
 	uint32_t m_Height;
@@ -96,9 +149,27 @@ private:
 	VkPipeline m_Pipeline = VK_NULL_HANDLE;
 
 	VkSemaphore m_TimelineSemaphore = VK_NULL_HANDLE;
+	VkCommandPool m_TransientCommandPool = VK_NULL_HANDLE;
 	std::array<FrameResources, MaxFramesInFlight> m_FrameResources;
 
 	uint32_t m_FrameIndex = 0;
 	uint64_t m_NextSignalValue = MaxFramesInFlight + 1;
 
+	std::vector<Vertex> m_Vertices;
+	std::vector<uint32_t> m_Indices;
+	std::vector<Mesh> m_Meshes;
+	size_t m_VertOffset = 0;
+	size_t m_IndexOffset = 0;	
+
+	uint32_t m_WhitePixelImageID = 0;
+
+	std::vector<GPUImage> m_Images;
+	std::vector<VkSampler> m_Samplers;
+	std::vector<Texture> m_Textures;
+	std::vector<Material> m_Materials;
+
+	NodeWorld m_NodeWorld;
+	uint32_t m_RootNodeID = 0;
+	uint32_t m_LastRootNodeID = 0;
+	std::vector<std::pair<Node*, glm::mat4>> m_NodeRenderStack;
 };

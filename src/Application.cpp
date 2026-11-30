@@ -1,16 +1,19 @@
-#include "SimpleTriangle.h"
+#include "Application.h"
 #include <SDL3/SDL.h>
 #include <iostream>
 #include <format>
-#include <filesystem>
+#include <unordered_map>
+#include <cstdio>
 #include "Utils.h"
-
-SimpleTriangle::SimpleTriangle(uint32_t width, uint32_t height) : m_Width(width), m_Height(height)
+#include <stb_image/stb_image.h>
+#include <glm/gtc/type_ptr.hpp>
+Application::Application(uint32_t width, uint32_t height) : m_Width(width), m_Height(height)
 {
 }
 
-bool SimpleTriangle::Initialize()
+bool Application::Initialize()
 {
+	
 	if (!CreateWindow())
 	{
 		ShowError(m_Window,"Failed to initialize a window!!");
@@ -91,7 +94,70 @@ bool SimpleTriangle::Initialize()
 	return true;
 }
 
-void SimpleTriangle::Run()
+bool Application::LoadData()
+{
+	constexpr size_t vertexBufferBytes = 64 * 1024 * 1024; //64 MB vertex budget
+	constexpr size_t indexBufferBytes = 32 * 1024 * 1024; //32 MB index budget
+	constexpr size_t totalVertices = vertexBufferBytes / sizeof(Vertex);
+	constexpr size_t totalIndices = indexBufferBytes / sizeof(uint32_t);
+
+	m_Vertices.resize(totalVertices);
+	m_Indices.resize(totalIndices);
+
+	//Fallback 1x1 white texture base color texture
+	uint32_t whitePixelData = 0xFFFFFF;
+	Image whitePixel
+	{
+		.Width = 1,
+		.Height = 1,
+		.Channels = 4,
+		.Data = reinterpret_cast<unsigned char*>(&whitePixelData)
+	};
+
+	VkCommandBuffer whiteImageCmdBuffer = StartTransientCommandBuffer();
+	auto [whiteImageID, whiteStagingBuffer] = CreateImage(whiteImageCmdBuffer, 
+													      whitePixel.Data, 
+														  whitePixel.Width, 
+														  whitePixel.Height, 
+														  whitePixel.Channels);
+
+	m_WhitePixelImageID = whiteImageID;
+	SubmitTransientCommandBuffer(whiteImageCmdBuffer);
+	vmaDestroyBuffer(m_Allocator, whiteStagingBuffer.Buffer, whiteStagingBuffer.Allocation);
+
+	VkSamplerCreateInfo samplerInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+		.magFilter = VK_FILTER_NEAREST,
+		.minFilter = VK_FILTER_NEAREST,
+		.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+		.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+		.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+		.compareEnable = VK_FALSE
+	};
+
+	VkSampler sampler;
+	if (vkCreateSampler(m_LogicalDevice, &samplerInfo, nullptr, &sampler) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to create texture sampler");
+		return false;
+	}
+
+	m_Samplers.push_back(sampler);
+	uint32_t whiteSamplerID = m_Samplers.size();
+
+	m_Textures.push_back(Texture
+		{
+			.ImageID = m_WhitePixelImageID,
+			.SamplerID = whiteSamplerID
+		});
+
+	LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
+
+	return true;
+}
+
+void Application::Run()
 {
 	m_Running = true;
 	while (m_Running)
@@ -116,7 +182,7 @@ void SimpleTriangle::Run()
 	}
 }
 
-void SimpleTriangle::Shutdown()
+void Application::Shutdown()
 {
 	vkDeviceWaitIdle(m_LogicalDevice);
 
@@ -125,6 +191,8 @@ void SimpleTriangle::Shutdown()
 		vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
 		vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
 	}
+
+	vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
 
 	if (m_TimelineSemaphore != VK_NULL_HANDLE)
 	{
@@ -177,7 +245,7 @@ void SimpleTriangle::Shutdown()
 	volkFinalize();
 }
 
-VkBool32 SimpleTriangle::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageType, const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData)
+VkBool32 Application::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageType, const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData)
 {
 	if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
 	{
@@ -186,7 +254,7 @@ VkBool32 SimpleTriangle::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT me
 	return VK_FALSE;
 }
 
-void SimpleTriangle::Render()
+void Application::Render()
 {
 	if (m_RequireSwapchainRecreate)
 	{
@@ -461,7 +529,7 @@ void SimpleTriangle::Render()
 	vkQueuePresentKHR(m_GraphicsQueue, &presentInfo);
 }
 
-void SimpleTriangle::DestroySwapchain()
+void Application::DestroySwapchain()
 {
 	for (size_t i = 0; i < m_SwapchainImageViews.size(); i++)
 	{
@@ -491,7 +559,7 @@ void SimpleTriangle::DestroySwapchain()
 	}
 }
 
-bool SimpleTriangle::CreateWindow()
+bool Application::CreateWindow()
 {
 	//First, we initialize SDL with video support.
 	if (!SDL_Init(SDL_INIT_VIDEO))
@@ -510,7 +578,7 @@ bool SimpleTriangle::CreateWindow()
 	return true;
 }
 
-bool SimpleTriangle::CreateInstance()
+bool Application::CreateInstance()
 {
 	//First initialize the Volk Library.
 	if (volkInitialize() != VK_SUCCESS)
@@ -609,7 +677,7 @@ bool SimpleTriangle::CreateInstance()
 	return true;
 }
 
-bool SimpleTriangle::CreateSurface()
+bool Application::CreateSurface()
 {
 	if (!SDL_Vulkan_CreateSurface(m_Window, m_Instance, nullptr, &m_Surface))
 	{
@@ -618,7 +686,7 @@ bool SimpleTriangle::CreateSurface()
 	return true;
 }
 
-VkPhysicalDevice SimpleTriangle::FindPhysicalDevice()
+VkPhysicalDevice Application::FindPhysicalDevice()
 {
 	uint32_t physicalDeviceCount = 0;
 	vkEnumeratePhysicalDevices(m_Instance, &physicalDeviceCount, VK_NULL_HANDLE);
@@ -685,7 +753,7 @@ VkPhysicalDevice SimpleTriangle::FindPhysicalDevice()
 	return finalDeviceToUse;
 }
 
-bool SimpleTriangle::FindGraphicsQueueIndex()
+bool Application::FindGraphicsQueueIndex()
 {
 	uint32_t queueFamilyPropertyCount = 0;
 	vkGetPhysicalDeviceQueueFamilyProperties2(m_PhysicalDevice, &queueFamilyPropertyCount, VK_NULL_HANDLE);
@@ -712,7 +780,7 @@ bool SimpleTriangle::FindGraphicsQueueIndex()
 	return false;
 }
 
-bool SimpleTriangle::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
+bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 {
 	//Here, we will ask for what features will the current GPU can support.
 
@@ -742,8 +810,12 @@ bool SimpleTriangle::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 
 	vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &vk11Features);
 
-	if (!vk13Features.dynamicRendering || !vk13Features.synchronization2 || !vk12Features.timelineSemaphore)
+	if (!vk14Features.hostImageCopy || !vk13Features.dynamicRendering || !vk13Features.synchronization2 || !vk12Features.timelineSemaphore)
 	{
+		if (!vk14Features.hostImageCopy)
+		{
+			ShowError(m_Window, "Your GPU doesn't support host image copy");
+		}
 		if (!vk13Features.dynamicRendering)
 		{
 			ShowError(m_Window,"Your GPU doesn't support dynamic rendering");
@@ -834,7 +906,7 @@ bool SimpleTriangle::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 	return true;
 }
 
-bool SimpleTriangle::InitializeVMA()
+bool Application::InitializeVMA()
 {
 	VmaVulkanFunctions funcInfo{};
 
@@ -858,7 +930,7 @@ bool SimpleTriangle::InitializeVMA()
 	return true;
 }
 
-bool SimpleTriangle::CreateSwapchain(uint32_t width, uint32_t height)
+bool Application::CreateSwapchain(uint32_t width, uint32_t height)
 {
 	m_SwapchainWidth = width;
 	m_SwapchainHeight = height;
@@ -1003,7 +1075,7 @@ bool SimpleTriangle::CreateSwapchain(uint32_t width, uint32_t height)
 	return true;
 }
 
-bool SimpleTriangle::CreateShaders()
+bool Application::CreateShaders()
 {
 	if (m_VertexShader = CreateShaderModule("shader.vert", shaderc_vertex_shader); m_VertexShader == VK_NULL_HANDLE)
 	{
@@ -1021,7 +1093,7 @@ bool SimpleTriangle::CreateShaders()
 	return true;
 }
 
-VkShaderModule SimpleTriangle::CreateShaderModule(const std::string& fileName, shaderc_shader_kind kind) const
+VkShaderModule Application::CreateShaderModule(const std::string& fileName, shaderc_shader_kind kind) const
 {
 	std::string buildTypePath = "Release";
 	#if !NDEBUG
@@ -1072,7 +1144,7 @@ VkShaderModule SimpleTriangle::CreateShaderModule(const std::string& fileName, s
 	return shaderModule;
 }
 
-VkPipeline SimpleTriangle::CreateGraphicsPipeline()
+VkPipeline Application::CreateGraphicsPipeline()
 {
 	VkPipelineLayoutCreateInfo pipelineLayoutCreateInfo
 	{
@@ -1217,7 +1289,7 @@ VkPipeline SimpleTriangle::CreateGraphicsPipeline()
 	return pipeline;
 }
 
-bool SimpleTriangle::CreateSyncResources()
+bool Application::CreateSyncResources()
 {
 	VkSemaphoreTypeCreateInfo semaphoreTypeCreateInfo
 	{
@@ -1262,11 +1334,25 @@ bool SimpleTriangle::CreateSyncResources()
 	return true;
 }
 
-bool SimpleTriangle::CreateCommandBuffers()
+bool Application::CreateCommandBuffers()
 {
+	VkCommandPoolCreateInfo transientCommandPoolInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+		.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+		.queueFamilyIndex = m_GraphicsQueueIndex
+	};
+
+	if (vkCreateCommandPool(m_LogicalDevice, &transientCommandPoolInfo, nullptr, &m_TransientCommandPool) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to create transient command pool");
+		return false;
+	}
+
 	int i = 0;
 	for (FrameResources& resources : m_FrameResources)
 	{
+
 		//We will give each pool it's own pool, faster command buffer resets this way.
 		VkCommandPoolCreateInfo commandPoolCreateInfo
 		{
@@ -1296,8 +1382,653 @@ bool SimpleTriangle::CreateCommandBuffers()
 		i++;
 	}
 
-
+	
 	return true;
+}
+
+VkCommandBuffer Application::StartTransientCommandBuffer()
+{
+	VkCommandBufferAllocateInfo commandAllocateInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+		.commandPool = m_TransientCommandPool,
+		.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+		.commandBufferCount = 1
+	};
+
+	VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+	if (vkAllocateCommandBuffers(m_LogicalDevice, &commandAllocateInfo, &commandBuffer) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to allocate command buffer");
+		return VK_NULL_HANDLE;
+	}
+
+	VkCommandBufferBeginInfo commandBufferBeginInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+		.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT
+	};
+
+	if (vkBeginCommandBuffer(commandBuffer, &commandBufferBeginInfo) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to begin command buffer from transient command pool");
+		vkFreeCommandBuffers(m_LogicalDevice, m_TransientCommandPool, 1, &commandBuffer);
+		return VK_NULL_HANDLE;
+	}
+
+	return commandBuffer;
+}
+
+std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandBuffer, unsigned char* imageData, uint32_t width, uint32_t height, int channels)
+{
+	VkFormat imageFormat = VK_FORMAT_R8G8B8A8_SRGB;
+	VkImageCreateInfo imageInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = imageFormat,
+		.extent { .width = width, .height = height, .depth = 1},
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+	};
+
+	VmaAllocationCreateInfo allocInfo{ .usage = VMA_MEMORY_USAGE_AUTO };
+	GPUImage gpuImage;
+	if (vmaCreateImage(m_Allocator, &imageInfo, &allocInfo, &gpuImage.Image, &gpuImage.Allocation, nullptr) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Failed to create an image!!");
+		return { 0, GPUBuffer{} };
+	}
+
+	VkImageViewCreateInfo imageViewCreateInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = gpuImage.Image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = imageFormat,
+		.subresourceRange
+		{
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.levelCount = 1,
+			.layerCount = 1,
+		}
+	};
+
+	if (vkCreateImageView(m_LogicalDevice, &imageViewCreateInfo, nullptr, &gpuImage.View) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Error while creating image view for an image");
+		return { 0, GPUBuffer{} };
+	}
+
+	VkImageMemoryBarrier2 transferBarrier
+	{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+		//Since we are not waiting for any commands inside transient buffer,
+		//we can set src stage mask and src access mask to none.
+		.srcStageMask = VK_PIPELINE_STAGE_2_NONE,
+		.srcAccessMask = VK_ACCESS_2_NONE,
+		.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+		.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+		//If we write the image with pre initialized layout, we would be
+		//telling Vulkan that write data directly through the CPU,
+		// But there are 2 issues:
+		//1. In order for the CPU to actually write data and GPU to read it,
+		//   it has to be written in the resizable BAR, for historic reasons,
+		//   this region of memory is quite limited and should be reserved
+		//   for smaller data beneath frequent updates by the CPU.
+		//   Our models and textures don't need to be touched by the CPU,
+		//   they are certainly not good candidates for this heap.
+		//   Plus, it's not guaranteed that all systems will expose VRAM
+		//   through resizable BAR.
+		//2. In order for the CPU to write directly, the tiling should be
+		//   set to Linear, not optimal. But we know that, optimal tiling
+		//   is what the GPU prefer for sampling and Linear tiling will
+		//   cripple performance of our GPU.
+		.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+		.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		.image = gpuImage.Image,
+		.subresourceRange
+		{
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1
+		}
+	};
+
+	VkDependencyInfo transferDepInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+		.imageMemoryBarrierCount = 1,
+		.pImageMemoryBarriers = &transferBarrier
+	};
+
+	vkCmdPipelineBarrier2(commandBuffer, &transferDepInfo);
+
+	const size_t byteSize = width * height * channels;
+	GPUBuffer stageBuffer = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, byteSize, true, VMA_MEMORY_USAGE_AUTO_PREFER_HOST);
+	MapCopyBufferData(stageBuffer, 0, imageData, byteSize);
+
+	VkBufferImageCopy bufferImageCopy
+	{
+		.imageSubresource { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+		.imageExtent { .width = width, .height = height, .depth = 1}
+	};
+
+	vkCmdCopyBufferToImage(commandBuffer, stageBuffer.Buffer, gpuImage.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bufferImageCopy);
+
+	VkImageMemoryBarrier2 shaderReadBarrier
+	{
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+		.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+		.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+		.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+		.dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
+		.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+		.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		.image = gpuImage.Image,
+		.subresourceRange
+		{
+			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1
+		}
+	};
+
+	VkDependencyInfo shaderReadDepInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+		.imageMemoryBarrierCount = 1,
+		.pImageMemoryBarriers = &shaderReadBarrier
+	};
+
+	vkCmdPipelineBarrier2(commandBuffer, &shaderReadDepInfo);
+
+	m_Images.push_back(gpuImage);
+	const uint32_t imageID = m_Images.size();
+	return { imageID, stageBuffer };
+}
+
+void Application::SubmitTransientCommandBuffer(VkCommandBuffer commandBuffer)
+{
+	vkEndCommandBuffer(commandBuffer);
+
+	VkSubmitInfo submitInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+		.commandBufferCount = 1,
+		.pCommandBuffers = &commandBuffer
+	};
+
+	vkQueueSubmit(m_GraphicsQueue, 1, &submitInfo, nullptr);
+	//Below call is good for development, bad for production 
+	vkQueueWaitIdle(m_GraphicsQueue);
+	vkFreeCommandBuffers(m_LogicalDevice, m_TransientCommandPool, 1, &commandBuffer);
+}
+
+GPUBuffer Application::CreateBuffer(VkBufferUsageFlags usage, size_t byteSize, bool mappable, VmaMemoryUsage memoryUsage)
+{
+	VkBufferCreateInfo bufferInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = byteSize,
+		.usage = usage,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE
+	};
+
+	VmaAllocationCreateInfo allocationInfo
+	{
+		.flags = mappable ? VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT : 0u,
+		.usage = memoryUsage
+	};
+
+	GPUBuffer buffer;
+	if (vmaCreateBuffer(m_Allocator, &bufferInfo, &allocationInfo, &buffer.Buffer, &buffer.Allocation, nullptr) != VK_SUCCESS)
+	{
+		return GPUBuffer{};
+	}
+
+	if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+	{
+		VkBufferDeviceAddressInfo bufferDeviceAddressInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+			.buffer = buffer.Buffer
+		};
+
+		buffer.DeviceAddress = vkGetBufferDeviceAddress(m_LogicalDevice, &bufferDeviceAddressInfo);
+	}
+	return buffer;
+}
+
+void Application::MapCopyBufferData(const GPUBuffer& buffer, size_t bufferOffset, void* data, size_t byteSize)
+{
+	void* bufferPtr = nullptr;
+	if (vmaMapMemory(m_Allocator, buffer.Allocation, &bufferPtr) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to map buffer memory");
+		return;
+	}
+
+	std::memcpy(static_cast<char*>(bufferPtr) + bufferOffset, data, byteSize);
+	vmaUnmapMemory(m_Allocator, buffer.Allocation);
+}
+
+void Application::LoadGLTF(const std::string& fileFolder, const std::string& fileName)
+{
+	std::filesystem::path folderPath = std::filesystem::current_path();
+#if NDEBUG
+	folderPath = folderPath / "Release" / "models";
+#else
+	folderPath = folderPath / "Debug" / "models";
+#endif
+	auto fileFolderCStr = fileFolder.c_str();
+	auto fileNameCStr = fileName.c_str();
+
+	std::filesystem::path modelFolderPath = (fileFolder.size() > 0) ? folderPath / fileFolderCStr : folderPath;
+	std::filesystem::path modelFilePath = modelFolderPath / fileNameCStr;
+
+	if (!std::filesystem::exists(modelFilePath.string()))
+	{
+		std::printf("3D Model named '%s' doesn't exist.", fileNameCStr);
+		return;
+	}
+
+	auto modelFilePathCStr = modelFilePath.string().c_str();
+	std::printf("Loading GLTF %s", modelFilePathCStr);
+
+	tg3_model model;
+	tg3_parse_options options;
+	tg3_error_stack errors;
+
+	tg3_parse_options_init(&options);
+	tg3_error_stack_init(&errors);
+
+	tg3_error_code parseResult = tg3_parse_file(&model, 
+												&errors, 
+												modelFilePathCStr, 
+												modelFilePath.string().size(), 
+												&options);
+
+	if (parseResult != TG3_OK)
+	{
+		std::printf("Error parsing GLTF file, errors:\n");
+		for (int i = 0; i < errors.count; i++)
+		{
+			std::printf("%s \n", errors.entries[i].message);
+		}
+
+		tg3_error_stack_free(&errors);
+		return;
+	}
+
+	tg3_error_stack_free(&errors);
+
+	std::filesystem::path imagesDirPath = modelFolderPath;
+	std::vector<Image> images = LoadImages(model, imagesDirPath);
+	std::vector<uint32_t> imageIDs = UploadImages(images);
+
+	for (const Image& image : images)
+	{
+		stbi_image_free(image.Data);
+	}
+
+	std::vector<uint32_t> samplerIDs = LoadSamplers(model);
+	std::vector<uint32_t> textureIDs = LoadTextures(model, imageIDs, samplerIDs);
+	std::vector<uint32_t> materialIDs = LoadMaterials(model, textureIDs);
+	std::vector<uint32_t> meshIDs = LoadModels(model, materialIDs);
+
+	const tg3_scene* scene = &model.scenes[model.default_scene != -1 ? model.default_scene : 0];
+
+	for (int i = 0; i < scene->nodes_count; i++)
+	{
+		uint32_t nodeID = ImportNode(m_NodeWorld, model, scene->nodes[i], 0, m_LastRootNodeID, meshIDs);
+		if (!m_RootNodeID)
+		{
+			m_RootNodeID = nodeID;
+			m_LastRootNodeID = nodeID;
+		}
+		else
+		{
+			m_LastRootNodeID = nodeID;
+		}
+	}
+
+	tg3_model_free(&model);
+	std::printf("Loading GLTF successful.\n\n");
+}
+
+
+std::vector<Image> Application::LoadImages(tg3_model model, std::filesystem::path imagesDirPath)
+{
+	std::vector<Image> images(model.images_count);
+	for (int i = 0; i < model.images_count; i++)
+	{
+		Image& image = images[i];
+		std::filesystem::path imagePath = imagesDirPath / model.images[i].uri.data;
+		std::printf("Loading image %d / %d : %s", i + 1, model.images_count, model.images[i].uri.data);
+
+		image.Data = stbi_load(imagePath.string().c_str(), &image.Width, &image.Height, &image.Channels, 4);
+
+		if (!image.Data)
+		{
+			ShowError(m_Window, std::format("Error while loading image : {}\n", imagePath.string()));
+		}
+	}
+
+	return images;
+}
+
+std::vector<uint32_t> Application::UploadImages(const std::vector<Image> images)
+{
+	VkCommandBuffer commandBuffer = StartTransientCommandBuffer();
+	std::vector<GPUBuffer> stagingBuffers;
+	stagingBuffers.reserve(images.size());
+
+	std::vector<uint32_t> imageIDs(images.size());
+
+	for (int i = 0; i < images.size(); i++)
+	{
+		const Image& image = images[i];
+		if (image.Data)
+		{
+			auto [imageID, stagingTextureBuffer] = CreateImage(commandBuffer, image.Data, image.Width, image.Height, image.Channels);
+			imageIDs[i] = imageID;
+			stagingBuffers.push_back(stagingTextureBuffer);
+		}
+		else
+		{
+			imageIDs[i] = m_WhitePixelImageID;
+		}
+	}
+
+	SubmitTransientCommandBuffer(commandBuffer);
+
+	for (GPUBuffer& stagingBuffer : stagingBuffers)
+	{
+		vmaDestroyBuffer(m_Allocator, stagingBuffer.Buffer, stagingBuffer.Allocation);
+	}
+
+	return imageIDs;
+}
+
+std::vector<uint32_t> Application::LoadSamplers(const tg3_model &model)
+{
+														   /*
+															 Vulkan Equivalent of the filter
+															 The mipmap level that we want to use
+															 Maximum mip/blending level
+														   */
+	static const std::unordered_map<int32_t, std::tuple<VkFilter, VkSamplerMipmapMode, float>> filterMap
+	{
+		{TG3_TEXTURE_FILTER_NEAREST, {VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, 0.25f}},
+		{TG3_TEXTURE_FILTER_LINEAR, {VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, 0.25f}},
+		{TG3_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR, { VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_LOD_CLAMP_NONE}},
+		{TG3_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST, {VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_LOD_CLAMP_NONE}},
+		{TG3_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR, {VK_FILTER_NEAREST, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_LOD_CLAMP_NONE}},
+		{TG3_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST, {VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_LOD_CLAMP_NONE}}
+	};
+
+	static const std::unordered_map<int32_t, VkSamplerAddressMode> wrapMap
+	{
+		{TG3_TEXTURE_WRAP_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT},
+		{TG3_TEXTURE_WRAP_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE},
+		{TG3_TEXTURE_WRAP_MIRRORED_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT}
+	};
+
+	std::vector<uint32_t> samplerIDs(model.samplers_count);
+	for (int i = 0; i < model.samplers_count; i++)
+	{
+		const tg3_sampler& tg3Sampler = model.samplers[i];
+		
+		VkSamplerCreateInfo samplerInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+			.magFilter = (tg3Sampler.mag_filter == -1) ? VK_FILTER_LINEAR : std::get<0>(filterMap.at(tg3Sampler.mag_filter)),
+			.minFilter = (tg3Sampler.min_filter == -1) ? VK_FILTER_LINEAR : std::get<0>(filterMap.at(tg3Sampler.min_filter)),
+			.mipmapMode = (tg3Sampler.min_filter == -1) ? VK_SAMPLER_MIPMAP_MODE_LINEAR : std::get<1>(filterMap.at(tg3Sampler.min_filter)),
+			.addressModeU = (tg3Sampler.wrap_s == -1) ? VK_SAMPLER_ADDRESS_MODE_REPEAT : wrapMap.at(tg3Sampler.wrap_s),
+			.addressModeV = (tg3Sampler.wrap_t == -1) ? VK_SAMPLER_ADDRESS_MODE_REPEAT : wrapMap.at(tg3Sampler.wrap_t),
+			.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+			.compareEnable = VK_FALSE,
+			.minLod = 0.0f,
+			.maxLod = (tg3Sampler.min_filter == -1) ? VK_LOD_CLAMP_NONE : std::get<2>(filterMap.at(tg3Sampler.min_filter))
+		};
+		
+
+		VkSampler sampler = VK_NULL_HANDLE;
+		if (vkCreateSampler(m_LogicalDevice, &samplerInfo, nullptr, &sampler) != VK_SUCCESS)
+		{
+			ShowError(m_Window, "Unable to create texture sampler");
+			samplerIDs[i] = m_Textures[i].SamplerID;
+		}
+		else
+		{
+			m_Samplers.push_back(sampler);
+			samplerIDs[i] = m_Samplers.size();
+		}
+
+	}
+	return samplerIDs;
+}
+
+std::vector<uint32_t> Application::LoadTextures(const tg3_model& model, const std::vector<uint32_t>& imageIDs, const std::vector<uint32_t>& samplerIDs)
+{
+	assert(m_Textures.size() + model.textures_count <= MaxTextures && "Exceeding max texture count");
+	std::vector<uint32_t> textureIDs(model.textures_count);
+	for (int i = 0; i < model.textures_count; i++)
+	{
+		const tg3_texture& texture = model.textures[i];
+		m_Textures.push_back(Texture
+							 {
+								.ImageID = imageIDs[texture.source],
+								.SamplerID = samplerIDs[texture.sampler]
+							 });
+		textureIDs[i] = m_Textures.size();
+	}
+
+	return textureIDs;
+}
+
+std::vector<uint32_t> Application::LoadMaterials(const tg3_model& model, const std::vector<uint32_t> textureIDs)
+{
+	std::vector<uint32_t> materialIDs(model.materials_count);
+	for (int i = 0; i < model.materials_count; i++)
+	{
+		const tg3_material* material = &model.materials[i];
+
+		m_Materials.push_back(Material
+			{
+				.BaseColor = glm::vec4(material->pbr_metallic_roughness.base_color_factor[0],
+									   material->pbr_metallic_roughness.base_color_factor[1],
+									   material->pbr_metallic_roughness.base_color_factor[2],
+									   material->pbr_metallic_roughness.base_color_factor[3]),
+
+				.TextureIndex = material->pbr_metallic_roughness.base_color_texture.index != -1 ?
+								textureIDs[material->pbr_metallic_roughness.base_color_texture.index] - 1 :
+								0
+			});
+
+		materialIDs[i] = m_Materials.size();
+	}
+
+	return materialIDs;
+}
+
+std::vector<uint32_t> Application::LoadModels(const tg3_model& model, const std::vector<uint32_t> materialIDs)
+{
+	std::vector<uint32_t> meshIDs(model.meshes_count);
+
+	for (int i = 0; i < model.meshes_count; i++)
+	{
+		Mesh mesh;
+		const tg3_mesh* tg3Mesh = &model.meshes[i];
+		mesh.Name = tg3Mesh->name.data != nullptr ? tg3Mesh->name.data : "No Name";
+
+		auto writeAttribute = [this, &model]<typename T>(T Vertex:: * member, const tg3_str_int_pair * attr)
+		{
+			const tg3_accessor* accessor = &model.accessors[attr->value];
+			const tg3_buffer_view* bufferView = &model.buffer_views[accessor->buffer_view];
+			const tg3_buffer* buffer = &model.buffers[bufferView->buffer];
+			const size_t bufferOffset = bufferView->byte_offset + accessor->byte_offset;
+			
+			const size_t stride = bufferView->byte_stride != 0 ? bufferView->byte_stride : sizeof(T);
+
+			for (uint64_t index = 0; index < accessor->count; index++)
+			{
+				const size_t elementOffset = bufferOffset + index * stride;
+				const float* data = reinterpret_cast<const float*>(buffer->data.data + elementOffset);
+
+				if constexpr (std::is_same <T, glm::vec3>())
+				{
+					m_Vertices[m_VertOffset + index].*member = glm::vec3(data[0], data[1], data[2]);
+				}
+				else if constexpr (std::is_same <T, glm::vec2>())
+				{
+					m_Vertices[m_VertOffset + index].*member = glm::vec2(data[0], data[1]);
+				}
+			}
+		};
+
+		mesh.SubMeshes.resize(tg3Mesh->primitives_count);
+		for (int subMeshIndex = 0; subMeshIndex < tg3Mesh->primitives_count; subMeshIndex++)
+		{
+			const tg3_primitive* primitive = &tg3Mesh->primitives[subMeshIndex];
+			mesh.SubMeshes[i].MaterialID = materialIDs[primitive->material];
+			mesh.SubMeshes[i].VertexStart = m_VertOffset;
+
+			for (int attributeIndex = 0; attributeIndex < attributeIndex; attributeIndex++)
+			{
+				const tg3_str_int_pair* attribute = &primitive->attributes[attributeIndex];
+				const char* attributeName = attribute->key.data;
+				if (strcmp(attributeName, "POSITION") == 0)
+				{
+					const tg3_accessor* accessor = &model.accessors[attribute->value];
+					assert(accessor->type == TG3_TYPE_VEC3 && accessor->component_type == TG3_COMPONENT_TYPE_FLOAT);
+					assert(m_VertOffset + accessor->count <= m_Vertices.size() && "Not Enough Space to load vertices");
+
+					mesh.SubMeshes[i].VertexCount = accessor->count;
+					writeAttribute(&Vertex::Position, attribute);
+				}
+				else if (strcmp(attributeName, "NORMAL") == 0)
+				{
+					const tg3_accessor* accessor = &model.accessors[attribute->value];
+					assert(accessor->type == TG3_TYPE_VEC3 && accessor->component_type == TG3_COMPONENT_TYPE_FLOAT);
+					writeAttribute(&Vertex::Normal, attribute);
+				}
+				else if (strcmp(attributeName, "COLOR_0") == 0)
+				{
+					const tg3_accessor* accessor = &model.accessors[attribute->value];
+					assert(accessor->type == TG3_TYPE_VEC3 || accessor->type == TG3_TYPE_VEC4);
+					assert(accessor->component_type == TG3_COMPONENT_TYPE_FLOAT);
+					writeAttribute(&Vertex::Color, attribute);
+				}
+				else if (strcmp(attributeName, "TEXCOORD_0") == 0)
+				{
+					const tg3_accessor* accessor = &model.accessors[attribute->value];
+					assert(accessor->type == TG3_TYPE_VEC2 && accessor->component_type == TG3_COMPONENT_TYPE_FLOAT);
+					writeAttribute(&Vertex::UV, attribute);
+				}
+			}
+			m_VertOffset += mesh.SubMeshes[subMeshIndex].VertexCount;
+
+			if (primitive->indices != -1)
+			{
+				const tg3_accessor* accessor = &model.accessors[primitive->indices];
+				const tg3_buffer_view* bufferView = &model.buffer_views[accessor->buffer_view];
+				const tg3_buffer* buffer = &model.buffers[bufferView->buffer];
+				assert(m_IndexOffset + accessor->count <= m_Indices.size() && "Not enough space for indices");
+
+				mesh.SubMeshes[subMeshIndex].IndexStart = m_IndexOffset;
+				mesh.SubMeshes[subMeshIndex].IndexCount = accessor->count;
+
+				if (accessor->component_type == TG3_COMPONENT_TYPE_UNSIGNED_INT)
+				{
+					const uint32_t* bufferData = reinterpret_cast<const uint32_t*>(buffer->data.data + 
+																				   bufferView->byte_offset + 
+																				   accessor->byte_offset);
+
+					memcpy(&m_Indices[m_IndexOffset], bufferData, accessor->count * sizeof(uint32_t));
+				}
+				else if (accessor->component_type == TG3_COMPONENT_TYPE_UNSIGNED_SHORT)
+				{
+					const uint16_t* bufferData = reinterpret_cast<const uint16_t*>(buffer->data.data +
+																				   bufferView->byte_offset +
+																				   accessor->byte_offset);
+
+					for (uint64_t index = 0; index < accessor->count; index++)
+					{
+						m_Indices[m_IndexOffset + index] = static_cast<uint32_t>(bufferData[index]);
+					}
+				}
+
+				m_IndexOffset += mesh.SubMeshes[subMeshIndex].IndexCount;
+			}
+		}
+
+		m_Meshes.push_back(std::move(mesh));
+		meshIDs[i] = m_Meshes.size();
+	}
+	return meshIDs;
+}
+
+uint32_t Application::ImportNode(NodeWorld& nodeWorld, const tg3_model& model, int32_t nodeIndex, uint32_t parentID, uint32_t previousSiblingID, std::vector<uint32_t>& meshIDs)
+{
+	const tg3_node& tg3Node = model.nodes[nodeIndex];
+
+	auto [node, nodeID] = nodeWorld.CreateNode();
+	node.ParentID = parentID;
+
+	if (tg3Node.has_matrix)
+	{
+		glm::mat4 transform(1);
+		float* transformPtr = glm::value_ptr(transform);
+		for (int i = 0; i < 16; i++)
+		{
+			transformPtr[i] = static_cast<float>(tg3Node.matrix[i]);
+		}
+		node.SetTransform(transform);
+	}
+	else
+	{
+		glm::vec3 translation(tg3Node.translation[0], tg3Node.translation[1], tg3Node.translation[2]);
+		glm::quat rotation(tg3Node.rotation[3], tg3Node.rotation[1], tg3Node.rotation[2], tg3Node.rotation[2]);
+		glm::vec3 scale(tg3Node.scale[0], tg3Node.scale[1], tg3Node.scale[2]);
+
+		node.SetTranslation(translation);
+		node.SetRotation(rotation);
+		node.SetScale(scale);
+	}
+
+	if (tg3Node.mesh != -1)
+	{
+		node.MeshID = meshIDs[tg3Node.mesh];
+	}
+
+	if (previousSiblingID > 0)
+	{
+		nodeWorld.GetNode(previousSiblingID).NextSiblingID = nodeID;
+	}
+
+	uint32_t lastChildID = 0;
+	for (int i = 0; i < tg3Node.children_count; i++)
+	{
+		int32_t childIndex = tg3Node.children[i];
+		lastChildID = ImportNode(nodeWorld, model, childIndex, nodeID, lastChildID, meshIDs);
+
+		if (!node.FirstChildID)
+		{
+			node.FirstChildID = lastChildID;
+		}
+	}
+	return nodeID;
 }
 
 
