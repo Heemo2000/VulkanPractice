@@ -170,12 +170,14 @@ bool Application::LoadData()
 			.SamplerID = whiteSamplerID
 		});
 
-	LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
+	LoadGLTF("mario_kart_8_deluxe_-_los_angeles_laps_tour", "scene.gltf");
 
 
 	Node& root = m_NodeWorld.GetNode(m_RootNodeID);
 	root.SetScale(glm::vec3(0.01f, 0.01f, 0.01f));
 	//root.SetTranslation(glm::vec3(0.0f, 0.0f, -10.0f));
+
+	
 
 	GPUBuffer vertexBufferStage = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
 											   vertexBufferBytes, 
@@ -537,6 +539,11 @@ void Application::Render()
 	while (nodeID)
 	{
 		Node& node = m_NodeWorld.GetNode(nodeID);
+		if (nodeID == m_RootNodeID)
+		{
+			float remainingDistance = glm::distance(node.GetTranslation(), camPosition);
+			std::printf("\nRemaining distance: %f\n", remainingDistance);
+		}
 		m_NodeRenderStack.push_back({ &node, glm::mat4(1.0f) });
 		nodeID = node.NextSiblingID;
 	}
@@ -731,7 +738,11 @@ void Application::Render()
 		//Draw our triangle
 		vkCmdBindPipeline(resource.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_Pipeline);
 		//vkCmdDraw(resource.CommandBuffer, 3, 1, 0, 0);
-		vkCmdDrawIndexedIndirect(resource.CommandBuffer, resource.IndirectDrawBuffer.Buffer, 0, drawIndex, sizeof(VkDrawIndexedIndirectCommand));
+		vkCmdDrawIndexedIndirect(resource.CommandBuffer, 
+								 resource.IndirectDrawBuffer.Buffer, 
+							     0, 
+								 drawIndex, 
+								 sizeof(VkDrawIndexedIndirectCommand));
 	}
 
 	vkCmdEndRendering(resource.CommandBuffer);
@@ -776,25 +787,25 @@ void Application::Render()
 	};
 
 	// signal that the image can be presented
-	std::vector<VkSemaphoreSubmitInfo> semaphoreSignals;
 	//Render work complete signal
-	semaphoreSignals.push_back(
+
+	std::array<VkSemaphoreSubmitInfo, 2> semaphoreSignals
+	{
 		VkSemaphoreSubmitInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 			.semaphore = m_RenderCompleteSemaphores[imageIndex],
 			.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
-		});
-
-	//Entire frame is completed(timeline)
-	semaphoreSignals.push_back(
+		},
 		VkSemaphoreSubmitInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
 			.semaphore = m_TimelineSemaphore,
 			.value = signalValue,
 			.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
-		});
+		}
+	};
+
 
 	VkCommandBufferSubmitInfo commandSubmitInfo
 	{
@@ -1187,7 +1198,8 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 	VkPhysicalDeviceVulkan14Features vk14FeaturesToSupport
 	{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
-		.pNext = nullptr
+		.pNext = nullptr,
+		.hostImageCopy = VK_TRUE,
 	};
 
 	VkPhysicalDeviceVulkan13Features vk13FeaturesToSupport
