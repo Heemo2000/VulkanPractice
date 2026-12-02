@@ -20,6 +20,9 @@ bool Application::Initialize()
 		return false;
 	}
 
+	m_NodeWorld.Initialize(1024);
+	m_NodeRenderStack.reserve(128);
+
 	if (!CreateInstance())
 	{
 		ShowError(m_Window,"Error while creating an instance!!");
@@ -42,6 +45,7 @@ bool Application::Initialize()
 	vkGetPhysicalDeviceProperties(m_PhysicalDevice, &deviceProp);
 
 	std::cout << "GPU we are using: " << deviceProp.deviceName << std::endl;
+	std::cout << "Max Push Constants Size: " << deviceProp.limits.maxPushConstantsSize << std::endl;
 
 	if (!FindGraphicsQueueIndex())
 	{
@@ -75,6 +79,12 @@ bool Application::Initialize()
 		return false;
 	}
 
+	if (!CreateDescriptorSets())
+	{
+		ShowError(m_Window, "Failed to create descriptor sets!!");
+		return false;
+	}
+
 	if (m_Pipeline = CreateGraphicsPipeline(); m_Pipeline == VK_NULL_HANDLE)
 	{
 		ShowError(m_Window, "Failed to create graphics pipeline");
@@ -84,6 +94,7 @@ bool Application::Initialize()
 	if (!CreateSyncResources())
 	{
 		ShowError(m_Window, "Unable to create sync resources.");
+		return false;
 	}
 
 	if (!CreateCommandBuffers())
@@ -91,6 +102,13 @@ bool Application::Initialize()
 		ShowError(m_Window, "Unable to create command buffer stuff!!");
 		return false;
 	}
+
+	if (!CreateIndirectDrawBuffers())
+	{
+		ShowError(m_Window, "Unable to create indirect draw buffers");
+		return false;
+	}
+
 	return true;
 }
 
@@ -105,7 +123,7 @@ bool Application::LoadData()
 	m_Indices.resize(totalIndices);
 
 	//Fallback 1x1 white texture base color texture
-	uint32_t whitePixelData = 0xFFFFFF;
+	uint32_t whitePixelData = 0xFFFFFFFF;
 	Image whitePixel
 	{
 		.Width = 1,
@@ -119,7 +137,7 @@ bool Application::LoadData()
 													      whitePixel.Data, 
 														  whitePixel.Width, 
 														  whitePixel.Height, 
-														  whitePixel.Channels);
+														  4);
 
 	m_WhitePixelImageID = whiteImageID;
 	SubmitTransientCommandBuffer(whiteImageCmdBuffer);
@@ -154,17 +172,129 @@ bool Application::LoadData()
 
 	LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
 
+
+	Node& root = m_NodeWorld.GetNode(m_RootNodeID);
+	root.SetScale(glm::vec3(0.01f, 0.01f, 0.01f));
+	//root.SetTranslation(glm::vec3(0.0f, 0.0f, -10.0f));
+
+	GPUBuffer vertexBufferStage = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
+											   vertexBufferBytes, 
+											   true, 
+											   VMA_MEMORY_USAGE_AUTO);
+	if (!vertexBufferStage.Buffer)
+	{
+		ShowError(m_Window, "Error creating vertex staging buffer");
+		return false;
+	}
+
+	GPUBuffer indexBufferStage = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+											  indexBufferBytes,
+											  true,
+											  VMA_MEMORY_USAGE_AUTO);
+
+	if (!indexBufferStage.Buffer)
+	{
+		ShowError(m_Window, "Error creating index staging buffer");
+		return false;
+	}
+
+	GPUBuffer vertexBuffer = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+		vertexBufferBytes,
+		false,
+		VMA_MEMORY_USAGE_AUTO);
+
+	if (!vertexBuffer.Buffer)
+	{
+		ShowError(m_Window, "Error creating vertex buffer");
+		return false;
+	}
+
+	m_VertexBufferID = AddBuffer(vertexBuffer);
+	MapCopyBufferData(vertexBufferStage, 0, m_Vertices.data(), vertexBufferBytes);
+
+	GPUBuffer indexBuffer = CreateBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+		VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+		indexBufferBytes, 
+		false, 
+		VMA_MEMORY_USAGE_AUTO);
+
+	if (!indexBuffer.Buffer)
+	{
+		ShowError(m_Window, "Error creating an index buffer");
+		return false;
+	}
+
+	m_IndexBufferID = AddBuffer(indexBuffer);
+	MapCopyBufferData(indexBufferStage, 0, m_Indices.data(), indexBufferBytes);
+
+	VkCommandBuffer geoCommandBuffer = StartTransientCommandBuffer();
+	VkBufferCopy bufferCopyVerts
+	{
+		.srcOffset = 0,
+		.dstOffset = 0,
+		.size = vertexBufferBytes
+	};
+	
+	vkCmdCopyBuffer(geoCommandBuffer, vertexBufferStage.Buffer, vertexBuffer.Buffer, 1, &bufferCopyVerts);
+
+	VkBufferCopy bufferCopyIndices
+	{
+		.srcOffset = 0,
+		.dstOffset = 0,
+		.size = indexBufferBytes
+	};
+
+	vkCmdCopyBuffer(geoCommandBuffer, indexBufferStage.Buffer, indexBuffer.Buffer, 1, &bufferCopyIndices);
+	
+	SubmitTransientCommandBuffer(geoCommandBuffer);
+	
+	vmaDestroyBuffer(m_Allocator, vertexBufferStage.Buffer, vertexBufferStage.Allocation);
+	vmaDestroyBuffer(m_Allocator, indexBufferStage.Buffer, indexBufferStage.Allocation);
+
+	UpdateTextureDescriptors();
+
+	const size_t matDataBytes = m_Materials.size() * sizeof(Material);
+	GPUBuffer materialBuffer = CreateBuffer(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+		VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+		matDataBytes,
+		true,
+		VMA_MEMORY_USAGE_AUTO);
+
+	if (!materialBuffer.Buffer)
+	{
+		ShowError(m_Window,"Error creating material buffer");
+		return false;
+	}
+
+	m_MaterialBufferID = AddBuffer(materialBuffer);
+	MapCopyBufferData(materialBuffer, 0, m_Materials.data(), matDataBytes);
 	return true;
 }
 
 void Application::Run()
 {
 	m_Running = true;
+	const bool* keys = SDL_GetKeyboardState(nullptr);
+
+
+	constexpr float speed = 2.0f;
+	constexpr float epsilon = 0.01f;
+	constexpr float pitchLimit = glm::half_pi<float>() - epsilon;
+
+	uint64_t prevTime = SDL_GetTicks();
+
 	while (m_Running)
 	{
+		
+		uint64_t nowTime = SDL_GetTicks();
+		const float deltaTime = (nowTime - prevTime) / 1000.0f;
+		prevTime = nowTime;
+
+
 		SDL_Event event{ 0 };
 		while (SDL_PollEvent(&event))
 		{
+			
 			if (event.type == SDL_EVENT_QUIT)
 			{
 				m_Running = false;
@@ -178,6 +308,41 @@ void Application::Run()
 			}
 		}
 
+		if (keys[SDL_SCANCODE_A])
+		{
+			m_CamYaw += speed * deltaTime;
+		}
+
+		if (keys[SDL_SCANCODE_D])
+		{
+			m_CamYaw -= speed * deltaTime;
+		}
+
+		if (keys[SDL_SCANCODE_W])
+		{
+			m_CamDistance -= speed * deltaTime;
+			m_CamDistance = std::max(m_CamDistance, epsilon);
+		}
+
+		if (keys[SDL_SCANCODE_S])
+		{
+			m_CamDistance += speed * deltaTime;
+		}
+
+		if (keys[SDL_SCANCODE_UP])
+		{
+			m_CamPitch += speed * deltaTime;
+			m_CamPitch = std::clamp(m_CamPitch, -pitchLimit, pitchLimit);
+		}
+
+		if (keys[SDL_SCANCODE_DOWN])
+		{
+			m_CamPitch -= speed * deltaTime;
+			m_CamPitch = std::clamp(m_CamPitch, -pitchLimit, pitchLimit);
+		}
+
+
+
 		Render();
 	}
 }
@@ -186,10 +351,48 @@ void Application::Shutdown()
 {
 	vkDeviceWaitIdle(m_LogicalDevice);
 
+	if (m_GlobalDescSetLayout != VK_NULL_HANDLE)
+	{
+		vkDestroyDescriptorSetLayout(m_LogicalDevice, m_GlobalDescSetLayout, nullptr);
+	}
+
+	if (m_DescPool != VK_NULL_HANDLE)
+	{
+		vkDestroyDescriptorPool(m_LogicalDevice, m_DescPool, nullptr);
+	}
+	
+	
+	for (GPUImage& image : m_Images)
+	{
+		vkDestroyImageView(m_LogicalDevice, image.View, nullptr);
+		vkDestroyImage(m_LogicalDevice, image.Image, nullptr);
+		vmaFreeMemory(m_Allocator, image.Allocation);
+	}
+
+	for (VkSampler& sampler : m_Samplers)
+	{
+		vkDestroySampler(m_LogicalDevice, sampler, nullptr);
+	}
+
+	for (GPUBuffer& buffer : m_Buffers)
+	{
+		vkDestroyBuffer(m_LogicalDevice, buffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, buffer.Allocation);
+	}
+
 	for (FrameResources& resources : m_FrameResources)
 	{
 		vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
 		vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
+		
+		vmaUnmapMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+		vkDestroyBuffer(m_LogicalDevice, resources.IndirectDrawBuffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+
+
+		vmaUnmapMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
+		vkDestroyBuffer(m_LogicalDevice, resources.RenderItemBuffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
 	}
 
 	vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
@@ -198,6 +401,8 @@ void Application::Shutdown()
 	{
 		vkDestroySemaphore(m_LogicalDevice, m_TimelineSemaphore, nullptr);
 	}
+
+
 
 	if (m_PipelineLayout != VK_NULL_HANDLE)
 	{
@@ -243,13 +448,22 @@ void Application::Shutdown()
 	}
 
 	volkFinalize();
+
+	if (m_Window)
+	{
+		SDL_DestroyWindow(m_Window);
+	}
+
+	SDL_Quit();
 }
 
 VkBool32 Application::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDebugUtilsMessageTypeFlagsEXT messageType, const VkDebugUtilsMessengerCallbackDataEXT* pCallbackData, void* pUserData)
 {
 	if (messageSeverity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)
 	{
+		std::cout << std::endl;
 		std::cout << "Validation: " << pCallbackData->pMessage << std::endl;
+		std::cout << std::endl;
 	}
 	return VK_FALSE;
 }
@@ -305,6 +519,72 @@ void Application::Render()
 		m_RequireSwapchainRecreate = true;
 	}
 
+	glm::vec3 camPosition = glm::vec3(cosf(m_CamYaw) * cosf(m_CamPitch),
+									  sinf(m_CamPitch),
+									  sinf(m_CamYaw) * cosf(m_CamPitch)) * m_CamDistance;
+
+	
+	const float aspectRatio = static_cast<float>(m_Width) / static_cast<float>(m_Height);
+
+	
+
+	glm::mat4 viewMat = glm::lookAtRH(camPosition, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	glm::mat4 projMat = glm::perspectiveRH(glm::radians(75.0f), aspectRatio, 0.01f, 2000.0f);
+	glm::mat4 viewProjMat = projMat * viewMat;
+
+	m_NodeRenderStack.clear();
+	uint32_t nodeID = m_RootNodeID;
+	while (nodeID)
+	{
+		Node& node = m_NodeWorld.GetNode(nodeID);
+		m_NodeRenderStack.push_back({ &node, glm::mat4(1.0f) });
+		nodeID = node.NextSiblingID;
+	}
+
+	uint32_t drawIndex = 0;
+	while (!m_NodeRenderStack.empty())
+	{
+		auto [node, parentTransform] = m_NodeRenderStack.back();
+		m_NodeRenderStack.pop_back();
+
+		glm::mat4 worldMat = parentTransform * node->GetTransform();
+
+
+		if (node->MeshID)
+		{
+			Mesh& mesh = m_Meshes[node->MeshID - 1];
+			for (SubMesh &subMesh : mesh.SubMeshes)
+			{
+				resource.IndirectDrawPtr[drawIndex] = VkDrawIndexedIndirectCommand
+				{
+					.indexCount = static_cast<uint32_t>(subMesh.IndexCount),
+					.instanceCount = 1,
+					.firstIndex = static_cast<uint32_t>(subMesh.IndexStart),
+					.vertexOffset = static_cast<int32_t>(subMesh.VertexStart),
+					.firstInstance = drawIndex
+				};
+
+				resource.RenderItemPtr[drawIndex] = RenderItem
+				{
+					.WVP = viewProjMat * worldMat,
+					.WorldMatrix = worldMat,
+					.MaterialIndex = subMesh.MaterialID - 1
+				};
+
+				//std::printf("\nDraw Index : %d \n", drawIndex);
+				drawIndex++;
+			}
+		}
+
+		uint32_t childNodeID = node->FirstChildID;
+		while (childNodeID)
+		{
+			Node& child = m_NodeWorld.GetNode(childNodeID);
+			m_NodeRenderStack.push_back({ &child, worldMat });
+			childNodeID = child.NextSiblingID;
+		}
+	}
+
 	VkCommandBufferBeginInfo commandBeginInfo
 	{
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -313,8 +593,9 @@ void Application::Render()
 
 	vkBeginCommandBuffer(resource.CommandBuffer, &commandBeginInfo);
 
-	std::vector<VkImageMemoryBarrier2> layoutBarriers;
-	layoutBarriers.push_back(VkImageMemoryBarrier2
+	std::array<VkImageMemoryBarrier2, 2> layoutBarriers
+	{
+		VkImageMemoryBarrier2
 		{
 			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
 			.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -332,9 +613,8 @@ void Application::Render()
 				.baseArrayLayer = 0,
 				.layerCount = 1
 			}
-		});
-
-	layoutBarriers.push_back(VkImageMemoryBarrier2
+		},
+		VkImageMemoryBarrier2
 		{
 			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
 			.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT,
@@ -352,8 +632,9 @@ void Application::Render()
 				.baseArrayLayer = 0,
 				.layerCount = 1
 			}
-		});
-
+		}
+	};
+	
 	VkDependencyInfo dependencyInfo
 	{
 		.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
@@ -408,15 +689,33 @@ void Application::Render()
 		.pDepthAttachment = &depthAttachInfo
 	};
 
+	vkCmdBindDescriptorSets(resource.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+		m_PipelineLayout, 0, 1, &m_GlobalDescSet, 0, nullptr);
+
+	FrameConstants frameConstants;
+	GPUBuffer& vertexBuffer = m_Buffers[m_VertexBufferID - 1];
+	GPUBuffer& materialBuffer = m_Buffers[m_MaterialBufferID - 1];
+	frameConstants.VertexBufferAddress = vertexBuffer.DeviceAddress;
+	frameConstants.MaterialBufferAddress = materialBuffer.DeviceAddress;
+	frameConstants.RenderItemsAddress = resource.RenderItemBuffer.DeviceAddress;
+
+	vkCmdPushConstants(resource.CommandBuffer, m_PipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+		0, sizeof(FrameConstants), &frameConstants);
+
+	GPUBuffer& indexBuffer = m_Buffers[m_IndexBufferID - 1];
+	vkCmdBindIndexBuffer(resource.CommandBuffer, indexBuffer.Buffer, 0, VK_INDEX_TYPE_UINT32);
+
 	//Began dynamic rendering
 	vkCmdBeginRendering(resource.CommandBuffer, &renderingInfo);
 	{
 		VkViewport viewport
 		{
 			.x = 0,
-			.y = 0,
+			.y = static_cast<float>(m_SwapchainHeight),
 			.width = static_cast<float>(m_SwapchainWidth),
-			.height = static_cast<float>(m_SwapchainHeight)
+			.height = -static_cast<float>(m_SwapchainHeight),
+			.minDepth = 0,
+			.maxDepth = 1
 		};
 
 		vkCmdSetViewport(resource.CommandBuffer, 0, 1, &viewport);
@@ -431,7 +730,8 @@ void Application::Render()
 
 		//Draw our triangle
 		vkCmdBindPipeline(resource.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, m_Pipeline);
-		vkCmdDraw(resource.CommandBuffer, 3, 1, 0, 0);
+		//vkCmdDraw(resource.CommandBuffer, 3, 1, 0, 0);
+		vkCmdDrawIndexedIndirect(resource.CommandBuffer, resource.IndirectDrawBuffer.Buffer, 0, drawIndex, sizeof(VkDrawIndexedIndirectCommand));
 	}
 
 	vkCmdEndRendering(resource.CommandBuffer);
@@ -810,7 +1110,10 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 
 	vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &vk11Features);
 
-	if (!vk14Features.hostImageCopy || !vk13Features.dynamicRendering || !vk13Features.synchronization2 || !vk12Features.timelineSemaphore)
+	if (!vk14Features.hostImageCopy || 
+		!vk13Features.dynamicRendering || !vk13Features.synchronization2 || 
+		!vk12Features.timelineSemaphore || !vk12Features.bufferDeviceAddress || !vk12Features.scalarBlockLayout || !vk12Features.descriptorIndexing || !vk12Features.descriptorBindingSampledImageUpdateAfterBind || !vk12Features.descriptorBindingPartiallyBound || !vk12Features.runtimeDescriptorArray || !vk12Features.shaderSampledImageArrayNonUniformIndexing ||
+		!vk11Features.features.multiDrawIndirect || !vk11Features.features.shaderInt64)
 	{
 		if (!vk14Features.hostImageCopy)
 		{
@@ -829,6 +1132,51 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 		if (!vk12Features.timelineSemaphore)
 		{
 			ShowError(m_Window,"Your GPU doesn't support Timeline Semaphores");
+		}
+
+		if (!vk12Features.bufferDeviceAddress)
+		{
+			ShowError(m_Window, "Your GPU doesn't support buffer device address. What the actual F!");
+		}
+
+		if (!vk12Features.scalarBlockLayout)
+		{
+			ShowError(m_Window, "Your GPU doesn't support scaler block layout");
+		}
+
+		if (!vk12Features.descriptorIndexing)
+		{
+			ShowError(m_Window, "Your GPU doesn't support descriptor indexing");
+		}
+
+		if (!vk12Features.descriptorBindingSampledImageUpdateAfterBind)
+		{
+			ShowError(m_Window, "Your GPU doesn't support descriptor binding sampled image update after bind");
+		}
+
+		if (!vk12Features.descriptorBindingPartiallyBound)
+		{
+			ShowError(m_Window, "Your GPU doesn't support descriptor binding partially bound");
+		}
+
+		if (!vk12Features.runtimeDescriptorArray)
+		{
+			ShowError(m_Window, "Your GPU doesn't support runtime descriptor array");
+		}
+
+		if (!vk12Features.shaderSampledImageArrayNonUniformIndexing)
+		{
+			ShowError(m_Window, "Your GPU doesn't support shader sampled image array non uniform indexing");
+		}
+
+		if (!vk11Features.features.multiDrawIndirect)
+		{
+			ShowError(m_Window, "Your GPU doesn't support multi draw indirect. What the actual F!");
+		}
+
+		if (!vk11Features.features.shaderInt64)
+		{
+			ShowError(m_Window, "Your GPU doesn't support shader int 64. What the actual F!");
 		}
 
 		return false;
@@ -854,13 +1202,25 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 	{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
 		.pNext = &vk13FeaturesToSupport,
-		.timelineSemaphore = VK_TRUE
+		.descriptorIndexing = VK_TRUE,
+		.shaderSampledImageArrayNonUniformIndexing = VK_TRUE,
+		.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE,
+		.descriptorBindingPartiallyBound = VK_TRUE,
+		.runtimeDescriptorArray = VK_TRUE,
+		.scalarBlockLayout = VK_TRUE,
+		.timelineSemaphore = VK_TRUE,
+		.bufferDeviceAddress = VK_TRUE,
 	};
 
 	VkPhysicalDeviceFeatures2 vk11FeaturesToSupport
 	{
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-		.pNext = &vk12FeaturesToSupport
+		.pNext = &vk12FeaturesToSupport,
+		.features
+		{
+			.multiDrawIndirect = VK_TRUE,
+			.shaderInt64 = VK_TRUE
+		}
 	};
 
 	//Request the queues we will be using.
@@ -1077,13 +1437,13 @@ bool Application::CreateSwapchain(uint32_t width, uint32_t height)
 
 bool Application::CreateShaders()
 {
-	if (m_VertexShader = CreateShaderModule("shader.vert", shaderc_vertex_shader); m_VertexShader == VK_NULL_HANDLE)
+	if (m_VertexShader = CreateShaderModule("world_render_shader.vert", shaderc_vertex_shader); m_VertexShader == VK_NULL_HANDLE)
 	{
 		ShowError(m_Window,"Vertex shader does not get created!!");
 		return false;
 	}
 
-	if (m_FragmentShader = CreateShaderModule("shader.frag", shaderc_fragment_shader); m_FragmentShader == VK_NULL_HANDLE)
+	if (m_FragmentShader = CreateShaderModule("world_render_shader.frag", shaderc_fragment_shader); m_FragmentShader == VK_NULL_HANDLE)
 	{
 		ShowError(m_Window,"Fragment shader does not get created!!");
 		return false;
@@ -1093,11 +1453,91 @@ bool Application::CreateShaders()
 	return true;
 }
 
+bool Application::CreateDescriptorSets()
+{
+	std::array<VkDescriptorPoolSize, 1> poolSize
+	{
+		VkDescriptorPoolSize
+		{
+			.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			.descriptorCount = MaxTextures
+		}
+	};
+
+	VkDescriptorPoolCreateInfo poolInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+		.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
+		.maxSets = 1,
+		.poolSizeCount = poolSize.size(),
+		.pPoolSizes = poolSize.data()
+	};
+
+	if (vkCreateDescriptorPool(m_LogicalDevice, &poolInfo, nullptr, &m_DescPool) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to create descriptor pool!");
+		return false;
+	}
+
+	std::array<VkDescriptorSetLayoutBinding, 1> bindings
+	{
+		VkDescriptorSetLayoutBinding
+		{
+			.binding = 0,
+			.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+			.descriptorCount = MaxTextures,
+			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT
+		}
+	};
+
+	std::array<VkDescriptorBindingFlags, 1> flags;
+	flags[0] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+
+	VkDescriptorSetLayoutBindingFlagsCreateInfo flagsInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+		.bindingCount = flags.size(),
+		.pBindingFlags = flags.data()
+	};
+
+	VkDescriptorSetLayoutCreateInfo layoutCreateInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+		.pNext = &flagsInfo,
+		.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
+		.bindingCount = bindings.size(),
+		.pBindings = bindings.data()
+	};
+
+	if (vkCreateDescriptorSetLayout(m_LogicalDevice, &layoutCreateInfo, nullptr, &m_GlobalDescSetLayout) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Error while creating descriptor set layout");
+		return false;
+	}
+
+	VkDescriptorSetAllocateInfo descSetAllocateInfo
+	{
+		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+		.descriptorPool = m_DescPool,
+		.descriptorSetCount = 1,
+		.pSetLayouts = &m_GlobalDescSetLayout
+	};
+
+	if (vkAllocateDescriptorSets(m_LogicalDevice, &descSetAllocateInfo, &m_GlobalDescSet) != VK_SUCCESS)
+	{
+		ShowError(m_Window, "Unable to allocate descriptor set");
+		return false;
+	}
+
+
+	return true;
+}
+
 VkShaderModule Application::CreateShaderModule(const std::string& fileName, shaderc_shader_kind kind) const
 {
 	std::string buildTypePath = "Release";
 	#if !NDEBUG
-		buildTypePath = "Debug";
+		buildTypePath = "";
 	#endif
 
     auto realPath = std::filesystem::current_path() / buildTypePath / "shaders" / fileName;
@@ -1146,11 +1586,25 @@ VkShaderModule Application::CreateShaderModule(const std::string& fileName, shad
 
 VkPipeline Application::CreateGraphicsPipeline()
 {
+	VkPushConstantRange pushConstantRange
+	{
+		.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+		.offset = 0,
+		.size = sizeof(FrameConstants)
+	};
+
+	std::array<VkDescriptorSetLayout, 1> descSetLayouts
+	{ 
+		m_GlobalDescSetLayout
+	};
+
 	VkPipelineLayoutCreateInfo pipelineLayoutCreateInfo
 	{
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-		.setLayoutCount = 0,
-		.pushConstantRangeCount = 0
+		.setLayoutCount = descSetLayouts.size(),
+		.pSetLayouts = descSetLayouts.data(),
+		.pushConstantRangeCount = 1,
+		.pPushConstantRanges = &pushConstantRange
 	};
 
 	if (vkCreatePipelineLayout(m_LogicalDevice, &pipelineLayoutCreateInfo, nullptr, &m_PipelineLayout) != VK_SUCCESS)
@@ -1383,6 +1837,44 @@ bool Application::CreateCommandBuffers()
 	}
 
 	
+	return true;
+}
+
+bool Application::CreateIndirectDrawBuffers()
+{
+	for (FrameResources& resource: m_FrameResources)
+	{
+		const size_t indirectBuffByteSize = m_NodeWorld.GetMaxNodes() * sizeof(VkDrawIndexedIndirectCommand);
+
+		resource.IndirectDrawBuffer = CreateBuffer( VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+													indirectBuffByteSize,
+													true,
+													VMA_MEMORY_USAGE_AUTO);
+
+		void* indirectBuffPtr = nullptr;
+		if (vmaMapMemory(m_Allocator, resource.IndirectDrawBuffer.Allocation, &indirectBuffPtr) != VK_SUCCESS) 
+		{
+			ShowError(m_Window, "Unable to map indirect draw buffer");
+			return false;
+		}
+
+		resource.IndirectDrawPtr = reinterpret_cast<VkDrawIndexedIndirectCommand*>(indirectBuffPtr);
+
+		const size_t renderItemByteSize = m_NodeWorld.GetMaxNodes() * sizeof(RenderItem);
+		resource.RenderItemBuffer = CreateBuffer(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+			renderItemByteSize,
+			true,
+			VMA_MEMORY_USAGE_AUTO);
+
+		void* renderItemBufferPtr = nullptr;
+		if (vmaMapMemory(m_Allocator, resource.RenderItemBuffer.Allocation, &renderItemBufferPtr) != VK_SUCCESS)
+		{
+			ShowError(m_Window, "Unable to map render item buffer");
+			return false;
+		}
+
+		resource.RenderItemPtr = reinterpret_cast<RenderItem*>(renderItemBufferPtr);
+	}
 	return true;
 }
 
@@ -1621,13 +2113,49 @@ void Application::MapCopyBufferData(const GPUBuffer& buffer, size_t bufferOffset
 	vmaUnmapMemory(m_Allocator, buffer.Allocation);
 }
 
+uint32_t Application::AddBuffer(GPUBuffer& buffer)
+{
+	m_Buffers.push_back(buffer);
+	uint32_t bufferID = m_Buffers.size();
+	return bufferID;
+}
+
+void Application::UpdateTextureDescriptors()
+{
+	std::vector<VkDescriptorImageInfo> imageDescriptors;
+	imageDescriptors.reserve(m_Textures.size());
+
+	for (const Texture &texture: m_Textures)
+	{
+		imageDescriptors.push_back(
+			{
+				.sampler = m_Samplers[texture.SamplerID - 1],
+				.imageView = m_Images[texture.ImageID - 1].View,
+				.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			});
+	}
+
+	VkWriteDescriptorSet descSetWrite
+	{
+		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+		.dstSet = m_GlobalDescSet,
+		.dstBinding = 0,
+		.dstArrayElement = 0,
+		.descriptorCount = static_cast<uint32_t>(imageDescriptors.size()),
+		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+		.pImageInfo = imageDescriptors.data()
+	};
+
+	vkUpdateDescriptorSets(m_LogicalDevice, 1, &descSetWrite, 0, VK_NULL_HANDLE);
+}
+
 void Application::LoadGLTF(const std::string& fileFolder, const std::string& fileName)
 {
 	std::filesystem::path folderPath = std::filesystem::current_path();
 #if NDEBUG
 	folderPath = folderPath / "Release" / "models";
 #else
-	folderPath = folderPath / "Debug" / "models";
+	folderPath = folderPath / "" / "models";
 #endif
 	auto fileFolderCStr = fileFolder.c_str();
 	auto fileNameCStr = fileName.c_str();
@@ -1640,9 +2168,11 @@ void Application::LoadGLTF(const std::string& fileFolder, const std::string& fil
 		std::printf("3D Model named '%s' doesn't exist.", fileNameCStr);
 		return;
 	}
+	auto modelFilePathStr = modelFilePath.string();
+	auto modelFilePathCStr = modelFilePathStr.c_str();
+	std::printf("Loading GLTF %s \n", modelFilePathCStr);
 
-	auto modelFilePathCStr = modelFilePath.string().c_str();
-	std::printf("Loading GLTF %s", modelFilePathCStr);
+
 
 	tg3_model model;
 	tg3_parse_options options;
@@ -1654,7 +2184,7 @@ void Application::LoadGLTF(const std::string& fileFolder, const std::string& fil
 	tg3_error_code parseResult = tg3_parse_file(&model, 
 												&errors, 
 												modelFilePathCStr, 
-												modelFilePath.string().size(), 
+												modelFilePathStr.size(), 
 												&options);
 
 	if (parseResult != TG3_OK)
@@ -1713,7 +2243,7 @@ std::vector<Image> Application::LoadImages(tg3_model model, std::filesystem::pat
 	{
 		Image& image = images[i];
 		std::filesystem::path imagePath = imagesDirPath / model.images[i].uri.data;
-		std::printf("Loading image %d / %d : %s", i + 1, model.images_count, model.images[i].uri.data);
+		std::printf("Loading image %d / %d : %s  \n", i + 1, model.images_count, model.images[i].uri.data);
 
 		image.Data = stbi_load(imagePath.string().c_str(), &image.Width, &image.Height, &image.Channels, 4);
 
@@ -1739,7 +2269,7 @@ std::vector<uint32_t> Application::UploadImages(const std::vector<Image> images)
 		const Image& image = images[i];
 		if (image.Data)
 		{
-			auto [imageID, stagingTextureBuffer] = CreateImage(commandBuffer, image.Data, image.Width, image.Height, image.Channels);
+			auto [imageID, stagingTextureBuffer] = CreateImage(commandBuffer, image.Data, image.Width, image.Height, 4);
 			imageIDs[i] = imageID;
 			stagingBuffers.push_back(stagingTextureBuffer);
 		}
@@ -1901,8 +2431,8 @@ std::vector<uint32_t> Application::LoadModels(const tg3_model& model, const std:
 		for (int subMeshIndex = 0; subMeshIndex < tg3Mesh->primitives_count; subMeshIndex++)
 		{
 			const tg3_primitive* primitive = &tg3Mesh->primitives[subMeshIndex];
-			mesh.SubMeshes[i].MaterialID = materialIDs[primitive->material];
-			mesh.SubMeshes[i].VertexStart = m_VertOffset;
+			mesh.SubMeshes[subMeshIndex].MaterialID = materialIDs[primitive->material];
+			mesh.SubMeshes[subMeshIndex].VertexStart = m_VertOffset;
 
 			for (int attributeIndex = 0; attributeIndex < attributeIndex; attributeIndex++)
 			{

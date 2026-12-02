@@ -42,14 +42,20 @@ target_link_libraries(vulkanPractice PRIVATE
 
 target_include_directories(vulkanPractice PRIVATE "src/ext/")
 
-add_custom_target(copy_shaders ALL
+add_custom_target(copy_assets ALL
                    COMMAND ${CMAKE_COMMAND} -E echo "Copying shaders..."
                    COMMAND ${CMAKE_COMMAND} -E copy_directory
                    "${CMAKE_SOURCE_DIR}/shaders"
                    "$<TARGET_FILE_DIR:vulkanPractice>/shaders"
+                   COMMAND ${CMAKE_COMMAND} -E copy_directory
                    "${CMAKE_SOURCE_DIR}/models"
                    "$<TARGET_FILE_DIR:vulkanPractice>/models"
                    )
+
+
+add_dependencies(vulkanPractice copy_assets)
+
+
 
 add_custom_command(TARGET vulkanPractice POST_BUILD
                    
@@ -59,5 +65,9 @@ add_custom_command(TARGET vulkanPractice POST_BUILD
                    "$<TARGET_FILE_DIR:vulkanPractice>"
                    )
 
+set_target_properties(vulkanPractice PROPERTIES
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:vulkanPractice>")
+
+target_compile_definitions(vulkanPractice PRIVATE TINYGLTF3_ENABLE_FS)
 
 # set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT vulkanPractice)

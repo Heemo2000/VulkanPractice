@@ -18,12 +18,6 @@ struct Image
 	unsigned char* Data;
 };
 
-struct Mesh
-{
-	std::string Name;
-	std::vector<SubMesh> SubMeshes;
-};
-
 struct SubMesh
 {
 	size_t VertexStart = 0;
@@ -32,3 +26,10 @@ struct SubMesh
 	size_t IndexCount = 0;
 	uint32_t MaterialID = 0;
 };
+
+struct Mesh
+{
+	std::string Name;
+	std::vector<SubMesh> SubMeshes;
+};
+

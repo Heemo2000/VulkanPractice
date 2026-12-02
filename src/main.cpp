@@ -8,7 +8,10 @@ int main(int argc, char* argv[])
 
     if (app.Initialize())
     {
-        app.Run();
+        if (app.LoadData())
+        {
+            app.Run();
+        }
     }
     app.Shutdown();
     

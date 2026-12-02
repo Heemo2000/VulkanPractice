@@ -28,45 +28,45 @@
 			"mesh":0,
 			"name":"ToyCar",
 			"rotation":[
-				0.70710688829422,
+				0.7071069478988647,
 				0,
 				0,
-				0.7071066498756409
+				0.7071065902709961
 			],
 			"scale":[
-				9.999999747378752e-05,
-				9.99999901978299e-05,
-				9.99999901978299e-05
+				0.005746346898376942,
+				0.005746346432715654,
+				0.005746346432715654
 			]
 		},
 		{
 			"mesh":1,
 			"name":"Fabric",
 			"rotation":[
-				0.70710688829422,
+				0.7071069478988647,
 				0,
 				0,
-				0.7071066498756409
+				0.7071065902709961
 			],
 			"scale":[
-				9.999999747378752e-05,
-				9.99999901978299e-05,
-				9.99999901978299e-05
+				0.005746346898376942,
+				0.005746346432715654,
+				0.005746346432715654
 			]
 		},
 		{
 			"mesh":2,
 			"name":"Glass",
 			"rotation":[
-				0.70710688829422,
+				0.7071069478988647,
 				0,
 				0,
-				0.7071066498756409
+				0.7071065902709961
 			],
 			"scale":[
-				9.999999747378752e-05,
-				9.99999901978299e-05,
-				9.99999901978299e-05
+				0.005746346898376942,
+				0.005746346432715654,
+				0.005746346432715654
 			]
 		}
 	],
@@ -296,7 +296,7 @@
 		{
 			"bufferView":0,
 			"componentType":5126,
-			"count":67369,
+			"count":67520,
 			"max":[
 				93.53763580322266,
 				189.7447509765625,
@@ -312,13 +312,13 @@
 		{
 			"bufferView":1,
 			"componentType":5126,
-			"count":67369,
+			"count":67520,
 			"type":"VEC3"
 		},
 		{
 			"bufferView":2,
 			"componentType":5126,
-			"count":67369,
+			"count":67520,
 			"type":"VEC2"
 		},
 		{
@@ -399,74 +399,74 @@
 	"bufferViews":[
 		{
 			"buffer":0,
-			"byteLength":808428,
+			"byteLength":810240,
 			"byteOffset":0,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":808428,
-			"byteOffset":808428,
+			"byteLength":810240,
+			"byteOffset":810240,
 			"target":34962
 		},
 		{
 			"buffer":0,
-			"byteLength":538952,
-			"byteOffset":1616856,
+			"byteLength":540160,
+			"byteOffset":1620480,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":1066044,
-			"byteOffset":2155808,
+			"byteOffset":2160640,
 			"target":34963
 		},
 		{
 			"buffer":0,
 			"byteLength":107520,
-			"byteOffset":3221852,
+			"byteOffset":3226684,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":107520,
-			"byteOffset":3329372,
+			"byteOffset":3334204,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":71680,
-			"byteOffset":3436892,
+			"byteOffset":3441724,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":105630,
-			"byteOffset":3508572,
+			"byteOffset":3513404,
 			"target":34963
 		},
 		{
 			"buffer":0,
 			"byteLength":18264,
-			"byteOffset":3614204,
+			"byteOffset":3619036,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":18264,
-			"byteOffset":3632468,
+			"byteOffset":3637300,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":12176,
-			"byteOffset":3650732,
+			"byteOffset":3655564,
 			"target":34962
 		},
 		{
 			"buffer":0,
 			"byteLength":14964,
-			"byteOffset":3662908,
+			"byteOffset":3667740,
 			"target":34963
 		}
 	],
@@ -478,7 +478,7 @@
 	],
 	"buffers":[
 		{
-			"byteLength":3677872,
+			"byteLength":3682704,
 			"uri":"toy-car-without-cameras.bin"
 		}
 	]

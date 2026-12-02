@@ -6,6 +6,7 @@
 #include <vk_mem_alloc.h>
 #include <shaderc/shaderc.hpp>
 
+#define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/glm.hpp>
 
 #include<string>
@@ -17,12 +18,16 @@
 #include <filesystem>
 #include <tinygltf/tiny_gltf_v3.h>
 
-struct FrameResources
+
+
+struct RenderItem
 {
-	VkCommandPool CommandPool = VK_NULL_HANDLE;
-	VkCommandBuffer CommandBuffer = VK_NULL_HANDLE;
-	VkSemaphore ImageAcquiredSemaphore = VK_NULL_HANDLE;
+	glm::mat4 WVP;
+	glm::mat4 WorldMatrix;
+	uint32_t MaterialIndex = 0;
 };
+
+
 
 struct GPUImage
 {
@@ -48,6 +53,25 @@ struct Material
 {
 	glm::vec4 BaseColor = glm::vec4(1, 1, 1, 1);
 	uint32_t TextureIndex = 0;
+};
+
+struct FrameResources
+{
+	VkCommandPool CommandPool = VK_NULL_HANDLE;
+	VkCommandBuffer CommandBuffer = VK_NULL_HANDLE;
+	VkSemaphore ImageAcquiredSemaphore = VK_NULL_HANDLE;
+	VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
+	GPUBuffer IndirectDrawBuffer;
+	GPUBuffer RenderItemBuffer;
+	VkDrawIndexedIndirectCommand* IndirectDrawPtr = nullptr;
+	RenderItem* RenderItemPtr = nullptr;
+};
+
+struct FrameConstants
+{
+	uint64_t VertexBufferAddress = 0;
+	uint64_t MaterialBufferAddress = 0;
+	uint64_t RenderItemsAddress = 0;
 };
 
 class Application
@@ -91,10 +115,12 @@ private:
 	bool InitializeVMA();
 	bool CreateSwapchain(uint32_t width, uint32_t height);
 	bool CreateShaders();
+	bool CreateDescriptorSets();
 	VkShaderModule CreateShaderModule(const std::string& fileName, shaderc_shader_kind kind) const;
 	VkPipeline CreateGraphicsPipeline();
 	bool CreateSyncResources();
 	bool CreateCommandBuffers();
+	bool CreateIndirectDrawBuffers();
 
 	VkCommandBuffer StartTransientCommandBuffer();
 	std::pair<uint32_t, GPUBuffer> CreateImage(VkCommandBuffer commandBuffer, unsigned char* imageData, uint32_t width, uint32_t height, int channels);
@@ -103,6 +129,9 @@ private:
 
 	GPUBuffer CreateBuffer(VkBufferUsageFlags usage, size_t byteSize, bool mappable, VmaMemoryUsage memoryUsage);
 	void MapCopyBufferData(const GPUBuffer& buffer, size_t bufferOffset, void* data, size_t byteSize);
+	uint32_t AddBuffer(GPUBuffer& buffer);
+
+	void UpdateTextureDescriptors();
 
 	void LoadGLTF(const std::string& fileFolder, const std::string& fileName);
 	std::vector<Image> LoadImages(tg3_model model, std::filesystem::path imagesDirPath);
@@ -159,7 +188,8 @@ private:
 	std::vector<uint32_t> m_Indices;
 	std::vector<Mesh> m_Meshes;
 	size_t m_VertOffset = 0;
-	size_t m_IndexOffset = 0;	
+	size_t m_IndexOffset = 0;
+	
 
 	uint32_t m_WhitePixelImageID = 0;
 
@@ -167,9 +197,22 @@ private:
 	std::vector<VkSampler> m_Samplers;
 	std::vector<Texture> m_Textures;
 	std::vector<Material> m_Materials;
+	std::vector<GPUBuffer> m_Buffers;
+	
+	uint32_t m_VertexBufferID = 0;
+	uint32_t m_IndexBufferID = 0;
+	uint32_t m_MaterialBufferID = 0;
 
 	NodeWorld m_NodeWorld;
 	uint32_t m_RootNodeID = 0;
 	uint32_t m_LastRootNodeID = 0;
 	std::vector<std::pair<Node*, glm::mat4>> m_NodeRenderStack;
+
+	VkDescriptorPool m_DescPool;
+	VkDescriptorSet m_GlobalDescSet;
+	VkDescriptorSetLayout m_GlobalDescSetLayout;
+
+	float m_CamDistance = 3.0f;
+	float m_CamYaw = glm::half_pi<float>();
+	float m_CamPitch = 0.0f;
 };
