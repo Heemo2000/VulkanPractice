@@ -171,11 +171,13 @@ bool Application::LoadData()
 		});
 
 	LoadGLTF("mario_kart_8_deluxe_-_los_angeles_laps_tour", "scene.gltf");
-
+	//LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
+	//LoadGLTF("toy-car", "ToyCar.gltf");
 
 	Node& root = m_NodeWorld.GetNode(m_RootNodeID);
 	root.SetScale(glm::vec3(0.01f, 0.01f, 0.01f));
-	//root.SetTranslation(glm::vec3(0.0f, 0.0f, -10.0f));
+	//root.SetScale(glm::vec3(1.0));
+	root.SetTranslation(glm::vec3(0.0f, -500.0f, 0.0f));
 
 	
 
@@ -279,7 +281,7 @@ void Application::Run()
 	const bool* keys = SDL_GetKeyboardState(nullptr);
 
 
-	constexpr float speed = 2.0f;
+	constexpr float speed = 10.0f;
 	constexpr float epsilon = 0.01f;
 	constexpr float pitchLimit = glm::half_pi<float>() - epsilon;
 
@@ -351,83 +353,90 @@ void Application::Run()
 
 void Application::Shutdown()
 {
-	vkDeviceWaitIdle(m_LogicalDevice);
-
-	if (m_GlobalDescSetLayout != VK_NULL_HANDLE)
+	if (m_LogicalDevice != VK_NULL_HANDLE)
 	{
-		vkDestroyDescriptorSetLayout(m_LogicalDevice, m_GlobalDescSetLayout, nullptr);
-	}
-
-	if (m_DescPool != VK_NULL_HANDLE)
-	{
-		vkDestroyDescriptorPool(m_LogicalDevice, m_DescPool, nullptr);
+		vkDeviceWaitIdle(m_LogicalDevice);
 	}
 	
+	if (m_LogicalDevice != VK_NULL_HANDLE)
+	{
+		if (m_GlobalDescSetLayout != VK_NULL_HANDLE)
+		{
+			vkDestroyDescriptorSetLayout(m_LogicalDevice, m_GlobalDescSetLayout, nullptr);
+		}
+
+		if (m_DescPool != VK_NULL_HANDLE)
+		{
+			vkDestroyDescriptorPool(m_LogicalDevice, m_DescPool, nullptr);
+		}
+
+
+		for (GPUImage& image : m_Images)
+		{
+			vkDestroyImageView(m_LogicalDevice, image.View, nullptr);
+			vkDestroyImage(m_LogicalDevice, image.Image, nullptr);
+			vmaFreeMemory(m_Allocator, image.Allocation);
+		}
+
+		for (VkSampler& sampler : m_Samplers)
+		{
+			vkDestroySampler(m_LogicalDevice, sampler, nullptr);
+		}
+
+		for (GPUBuffer& buffer : m_Buffers)
+		{
+			vkDestroyBuffer(m_LogicalDevice, buffer.Buffer, nullptr);
+			vmaFreeMemory(m_Allocator, buffer.Allocation);
+		}
+
+		for (FrameResources& resources : m_FrameResources)
+		{
+			vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
+			vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
+
+			vmaUnmapMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+			vkDestroyBuffer(m_LogicalDevice, resources.IndirectDrawBuffer.Buffer, nullptr);
+			vmaFreeMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+
+
+			vmaUnmapMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
+			vkDestroyBuffer(m_LogicalDevice, resources.RenderItemBuffer.Buffer, nullptr);
+			vmaFreeMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
+		}
+
+		vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
+
+		if (m_TimelineSemaphore != VK_NULL_HANDLE)
+		{
+			vkDestroySemaphore(m_LogicalDevice, m_TimelineSemaphore, nullptr);
+		}
+
+
+
+		if (m_PipelineLayout != VK_NULL_HANDLE)
+		{
+			vkDestroyPipelineLayout(m_LogicalDevice, m_PipelineLayout, nullptr);
+		}
+
+		if (m_Pipeline != VK_NULL_HANDLE)
+		{
+			vkDestroyPipeline(m_LogicalDevice, m_Pipeline, nullptr);
+		}
+
+		if (m_FragmentShader != VK_NULL_HANDLE)
+		{
+			vkDestroyShaderModule(m_LogicalDevice, m_FragmentShader, nullptr);
+		}
+
+		if (m_VertexShader != VK_NULL_HANDLE)
+		{
+			vkDestroyShaderModule(m_LogicalDevice, m_VertexShader, nullptr);
+		}
+
+
+		DestroySwapchain();
+	}
 	
-	for (GPUImage& image : m_Images)
-	{
-		vkDestroyImageView(m_LogicalDevice, image.View, nullptr);
-		vkDestroyImage(m_LogicalDevice, image.Image, nullptr);
-		vmaFreeMemory(m_Allocator, image.Allocation);
-	}
-
-	for (VkSampler& sampler : m_Samplers)
-	{
-		vkDestroySampler(m_LogicalDevice, sampler, nullptr);
-	}
-
-	for (GPUBuffer& buffer : m_Buffers)
-	{
-		vkDestroyBuffer(m_LogicalDevice, buffer.Buffer, nullptr);
-		vmaFreeMemory(m_Allocator, buffer.Allocation);
-	}
-
-	for (FrameResources& resources : m_FrameResources)
-	{
-		vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
-		vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
-		
-		vmaUnmapMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
-		vkDestroyBuffer(m_LogicalDevice, resources.IndirectDrawBuffer.Buffer, nullptr);
-		vmaFreeMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
-
-
-		vmaUnmapMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
-		vkDestroyBuffer(m_LogicalDevice, resources.RenderItemBuffer.Buffer, nullptr);
-		vmaFreeMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
-	}
-
-	vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
-
-	if (m_TimelineSemaphore != VK_NULL_HANDLE)
-	{
-		vkDestroySemaphore(m_LogicalDevice, m_TimelineSemaphore, nullptr);
-	}
-
-
-
-	if (m_PipelineLayout != VK_NULL_HANDLE)
-	{
-		vkDestroyPipelineLayout(m_LogicalDevice, m_PipelineLayout, nullptr);
-	}
-
-	if (m_Pipeline != VK_NULL_HANDLE)
-	{
-		vkDestroyPipeline(m_LogicalDevice, m_Pipeline, nullptr);
-	}
-
-	if (m_FragmentShader != VK_NULL_HANDLE)
-	{
-		vkDestroyShaderModule(m_LogicalDevice, m_FragmentShader, nullptr);
-	}
-
-	if (m_VertexShader != VK_NULL_HANDLE)
-	{
-		vkDestroyShaderModule(m_LogicalDevice, m_VertexShader, nullptr);
-	}
-
-	
-	DestroySwapchain();
 
 	if (m_Allocator != nullptr)
 	{
@@ -539,11 +548,12 @@ void Application::Render()
 	while (nodeID)
 	{
 		Node& node = m_NodeWorld.GetNode(nodeID);
-		if (nodeID == m_RootNodeID)
+		/*if (nodeID == m_RootNodeID)
 		{
 			float remainingDistance = glm::distance(node.GetTranslation(), camPosition);
 			std::printf("\nRemaining distance: %f\n", remainingDistance);
-		}
+		}*/
+
 		m_NodeRenderStack.push_back({ &node, glm::mat4(1.0f) });
 		nodeID = node.NextSiblingID;
 	}
@@ -661,7 +671,7 @@ void Application::Render()
 		.storeOp = VK_ATTACHMENT_STORE_OP_STORE,//keep data for presentation
 		.clearValue
 		{
-			.color {0.01f, 0.01f, 0.01f, 1}
+			.color {0.01f, 0.01f, 0.01f, 1.0f}
 		}
 	};
 
@@ -880,7 +890,7 @@ bool Application::CreateWindow()
 	}
 
 	//Then, create a window with Vulkan support.
-	m_Window = SDL_CreateWindow("Simple Triangle", m_Width, m_Height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
+	m_Window = SDL_CreateWindow("GLTF Model loading", m_Width, m_Height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
 	if (m_Window == nullptr)
 	{
 		ShowError(m_Window,"Can't create a window!!");
@@ -1121,15 +1131,17 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 
 	vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &vk11Features);
 
-	if (!vk14Features.hostImageCopy || 
+	if (!vk14Features.hostImageCopy ||
 		!vk13Features.dynamicRendering || !vk13Features.synchronization2 || 
-		!vk12Features.timelineSemaphore || !vk12Features.bufferDeviceAddress || !vk12Features.scalarBlockLayout || !vk12Features.descriptorIndexing || !vk12Features.descriptorBindingSampledImageUpdateAfterBind || !vk12Features.descriptorBindingPartiallyBound || !vk12Features.runtimeDescriptorArray || !vk12Features.shaderSampledImageArrayNonUniformIndexing ||
-		!vk11Features.features.multiDrawIndirect || !vk11Features.features.shaderInt64)
+		!vk12Features.timelineSemaphore || !vk12Features.bufferDeviceAddress || 
+		!vk12Features.scalarBlockLayout || !vk12Features.descriptorIndexing || !vk12Features.descriptorBindingSampledImageUpdateAfterBind || !vk12Features.descriptorBindingPartiallyBound || !vk12Features.runtimeDescriptorArray || !vk12Features.shaderSampledImageArrayNonUniformIndexing ||
+		!vk11Features.features.drawIndirectFirstInstance || !vk11Features.features.multiDrawIndirect || !vk11Features.features.shaderInt64)
 	{
 		if (!vk14Features.hostImageCopy)
 		{
 			ShowError(m_Window, "Your GPU doesn't support host image copy");
 		}
+
 		if (!vk13Features.dynamicRendering)
 		{
 			ShowError(m_Window,"Your GPU doesn't support dynamic rendering");
@@ -1178,6 +1190,11 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 		if (!vk12Features.shaderSampledImageArrayNonUniformIndexing)
 		{
 			ShowError(m_Window, "Your GPU doesn't support shader sampled image array non uniform indexing");
+		}
+
+		if (!vk11Features.features.drawIndirectFirstInstance)
+		{
+			ShowError(m_Window, "Your GPU doesn't support draw indirect first instance");
 		}
 
 		if (!vk11Features.features.multiDrawIndirect)
@@ -1231,6 +1248,7 @@ bool Application::CreateLogicalDevice(VkPhysicalDevice physicalDevice)
 		.features
 		{
 			.multiDrawIndirect = VK_TRUE,
+			.drawIndirectFirstInstance = VK_TRUE,
 			.shaderInt64 = VK_TRUE
 		}
 	};
@@ -1547,7 +1565,7 @@ bool Application::CreateDescriptorSets()
 
 VkShaderModule Application::CreateShaderModule(const std::string& fileName, shaderc_shader_kind kind) const
 {
-	std::string buildTypePath = "Release";
+	std::string buildTypePath = "";
 	#if !NDEBUG
 		buildTypePath = "";
 	#endif
@@ -2165,7 +2183,7 @@ void Application::LoadGLTF(const std::string& fileFolder, const std::string& fil
 {
 	std::filesystem::path folderPath = std::filesystem::current_path();
 #if NDEBUG
-	folderPath = folderPath / "Release" / "models";
+	folderPath = folderPath / "" / "models";
 #else
 	folderPath = folderPath / "" / "models";
 #endif
@@ -2330,6 +2348,9 @@ std::vector<uint32_t> Application::LoadSamplers(const tg3_model &model)
 	{
 		const tg3_sampler& tg3Sampler = model.samplers[i];
 		
+		
+
+
 		VkSamplerCreateInfo samplerInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -2370,8 +2391,8 @@ std::vector<uint32_t> Application::LoadTextures(const tg3_model& model, const st
 		const tg3_texture& texture = model.textures[i];
 		m_Textures.push_back(Texture
 							 {
-								.ImageID = imageIDs[texture.source],
-								.SamplerID = samplerIDs[texture.sampler]
+								.ImageID = imageIDs[(texture.source != -1) ? texture.source : 0],
+								.SamplerID = samplerIDs[(texture.sampler != -1) ? texture.sampler : 0]
 							 });
 		textureIDs[i] = m_Textures.size();
 	}
@@ -2446,7 +2467,7 @@ std::vector<uint32_t> Application::LoadModels(const tg3_model& model, const std:
 			mesh.SubMeshes[subMeshIndex].MaterialID = materialIDs[primitive->material];
 			mesh.SubMeshes[subMeshIndex].VertexStart = m_VertOffset;
 
-			for (int attributeIndex = 0; attributeIndex < attributeIndex; attributeIndex++)
+			for (int attributeIndex = 0; attributeIndex < primitive->attributes_count; attributeIndex++)
 			{
 				const tg3_str_int_pair* attribute = &primitive->attributes[attributeIndex];
 				const char* attributeName = attribute->key.data;
@@ -2456,7 +2477,7 @@ std::vector<uint32_t> Application::LoadModels(const tg3_model& model, const std:
 					assert(accessor->type == TG3_TYPE_VEC3 && accessor->component_type == TG3_COMPONENT_TYPE_FLOAT);
 					assert(m_VertOffset + accessor->count <= m_Vertices.size() && "Not Enough Space to load vertices");
 
-					mesh.SubMeshes[i].VertexCount = accessor->count;
+					mesh.SubMeshes[subMeshIndex].VertexCount = accessor->count;
 					writeAttribute(&Vertex::Position, attribute);
 				}
 				else if (strcmp(attributeName, "NORMAL") == 0)
@@ -2541,7 +2562,7 @@ uint32_t Application::ImportNode(NodeWorld& nodeWorld, const tg3_model& model, i
 	else
 	{
 		glm::vec3 translation(tg3Node.translation[0], tg3Node.translation[1], tg3Node.translation[2]);
-		glm::quat rotation(tg3Node.rotation[3], tg3Node.rotation[1], tg3Node.rotation[2], tg3Node.rotation[2]);
+		glm::quat rotation(tg3Node.rotation[3], tg3Node.rotation[0], tg3Node.rotation[1], tg3Node.rotation[2]);
 		glm::vec3 scale(tg3Node.scale[0], tg3Node.scale[1], tg3Node.scale[2]);
 
 		node.SetTranslation(translation);

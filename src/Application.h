@@ -214,7 +214,7 @@ private:
 	VkDescriptorSet m_GlobalDescSet;
 	VkDescriptorSetLayout m_GlobalDescSetLayout;
 
-	float m_CamDistance = 3.0f;
+	float m_CamDistance = 10.0f;
 	float m_CamYaw = glm::half_pi<float>();
 	float m_CamPitch = 0.0f;
 };

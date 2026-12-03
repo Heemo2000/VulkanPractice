@@ -4,10 +4,10 @@
 
 struct Vertex
 {
-	glm::vec3 Position;
-	glm::vec3 Color;
-	glm::vec3 Normal;
-	glm::vec2 UV;
+	glm::vec3 Position = glm::vec3(0.0);
+	glm::vec3 Color = glm::vec3(1.0);
+	glm::vec3 Normal = glm::vec3(0.0);
+	glm::vec2 UV = glm::vec2(0.0);
 };
 
 struct Image
