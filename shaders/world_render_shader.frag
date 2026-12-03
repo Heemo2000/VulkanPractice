@@ -19,10 +19,7 @@ void main()
     float d = max(dot(nNormal, -lightDirection), 0);
     vec4 texColor = texture(textures[nonuniformEXT(inTextureIndex)], inUV);
 
-    if(texColor.a < 0.0)
-    {
-        texColor.a = 1.0;
-    }
+    
 
     vec3 skyColor = vec3(0.15, 0.18, 0.25);
     vec3 groundColor = vec3(0.05, 0.03, 0.02);

@@ -2593,5 +2593,3 @@ uint32_t Application::ImportNode(NodeWorld& nodeWorld, const tg3_model& model, i
 	}
 	return nodeID;
 }
-
-
