@@ -22,6 +22,7 @@ bool Application::Initialize()
 
 	m_NodeWorld.Initialize(1024);
 	m_NodeRenderStack.reserve(128);
+	m_Camera = new Camera(glm::vec3(0, 0, 0), 60.0f, 0.01f, 3000.0f);
 
 	if (!CreateInstance())
 	{
@@ -177,7 +178,7 @@ bool Application::LoadData()
 	Node& root = m_NodeWorld.GetNode(m_RootNodeID);
 	root.SetScale(glm::vec3(0.01f, 0.01f, 0.01f));
 	//root.SetScale(glm::vec3(1.0));
-	root.SetTranslation(glm::vec3(0.0f, -500.0f, 0.0f));
+	root.SetTranslation(glm::vec3(0.0f, -5.0f, 0.0f));
 
 	
 
@@ -278,10 +279,16 @@ bool Application::LoadData()
 void Application::Run()
 {
 	m_Running = true;
+
+	m_Camera->SetAspectRatio(static_cast<float>(m_Width) / static_cast<float>(m_Height));
+
 	const bool* keys = SDL_GetKeyboardState(nullptr);
 
 
-	constexpr float speed = 10.0f;
+	constexpr float moveSpeed = 10.0f;
+	constexpr float rotateSpeedKB = 3.0f;
+	constexpr float mouseSensitivity = 0.3f;
+
 	constexpr float epsilon = 0.01f;
 	constexpr float pitchLimit = glm::half_pi<float>() - epsilon;
 
@@ -308,44 +315,74 @@ void Application::Run()
 			{
 				m_Width = event.display.data1;
 				m_Height = event.display.data2;
+				m_Camera->SetAspectRatio(static_cast<float>(m_Width) / static_cast<float>(m_Height));
 				break;
+			}
+
+			else if (event.type == SDL_EVENT_MOUSE_MOTION && m_LockCursor)
+			{
+				m_Camera->SetYaw(m_Camera->GetYaw() - event.motion.xrel * mouseSensitivity * deltaTime);
+				
+				float requiredPitch = std::clamp(m_Camera->GetPitch() - event.motion.yrel * mouseSensitivity * deltaTime, -pitchLimit, pitchLimit);
+				m_Camera->SetPitch(requiredPitch);
+			}
+
+			else if (event.type == SDL_EVENT_KEY_DOWN)
+			{
+				if (keys[SDL_SCANCODE_ESCAPE])
+				{
+					m_LockCursor = !m_LockCursor;
+					SDL_SetWindowRelativeMouseMode(m_Window, m_LockCursor);
+					if (m_LockCursor)
+					{
+						SDL_WarpMouseInWindow(m_Window, static_cast<float>(m_Width) / 2.0f, static_cast<float>(m_Height) / 2.0f);
+						SDL_SetWindowRelativeMouseMode(m_Window, true);
+					}
+				}
 			}
 		}
 
-		if (keys[SDL_SCANCODE_A])
+		if (m_LockCursor)
 		{
-			m_CamYaw += speed * deltaTime;
+			if (keys[SDL_SCANCODE_A])
+			{
+				glm::vec3 translation = m_Camera->GetTranslation() - m_Camera->GetRight() * moveSpeed * deltaTime;
+				m_Camera->SetTranslation(translation);
+			}
+
+			if (keys[SDL_SCANCODE_D])
+			{
+				glm::vec3 translation = m_Camera->GetTranslation() + m_Camera->GetRight() * moveSpeed * deltaTime;
+				m_Camera->SetTranslation(translation);
+			}
+
+			if (keys[SDL_SCANCODE_W])
+			{
+				glm::vec3 translation = m_Camera->GetTranslation() + m_Camera->GetForward() * moveSpeed * deltaTime;
+				m_Camera->SetTranslation(translation);
+			}
+
+			if (keys[SDL_SCANCODE_S])
+			{
+				glm::vec3 translation = m_Camera->GetTranslation() - m_Camera->GetForward() * moveSpeed * deltaTime;
+				m_Camera->SetTranslation(translation);
+			}
+
+			if (keys[SDL_SCANCODE_UP])
+			{
+				float requiredPitch = m_Camera->GetPitch() + rotateSpeedKB * deltaTime;
+				requiredPitch = std::clamp(requiredPitch, -pitchLimit, pitchLimit);
+				m_Camera->SetPitch(requiredPitch);
+			}
+
+			if (keys[SDL_SCANCODE_DOWN])
+			{
+				float requiredPitch = m_Camera->GetPitch() - rotateSpeedKB * deltaTime;
+				requiredPitch = std::clamp(requiredPitch, -pitchLimit, pitchLimit);
+				m_Camera->SetPitch(requiredPitch);
+			}
 		}
-
-		if (keys[SDL_SCANCODE_D])
-		{
-			m_CamYaw -= speed * deltaTime;
-		}
-
-		if (keys[SDL_SCANCODE_W])
-		{
-			m_CamDistance -= speed * deltaTime;
-			m_CamDistance = std::max(m_CamDistance, epsilon);
-		}
-
-		if (keys[SDL_SCANCODE_S])
-		{
-			m_CamDistance += speed * deltaTime;
-		}
-
-		if (keys[SDL_SCANCODE_UP])
-		{
-			m_CamPitch += speed * deltaTime;
-			m_CamPitch = std::clamp(m_CamPitch, -pitchLimit, pitchLimit);
-		}
-
-		if (keys[SDL_SCANCODE_DOWN])
-		{
-			m_CamPitch -= speed * deltaTime;
-			m_CamPitch = std::clamp(m_CamPitch, -pitchLimit, pitchLimit);
-		}
-
-
+		
 
 		Render();
 	}
@@ -530,29 +567,14 @@ void Application::Render()
 		m_RequireSwapchainRecreate = true;
 	}
 
-	glm::vec3 camPosition = glm::vec3(cosf(m_CamYaw) * cosf(m_CamPitch),
-									  sinf(m_CamPitch),
-									  sinf(m_CamYaw) * cosf(m_CamPitch)) * m_CamDistance;
-
-	
-	const float aspectRatio = static_cast<float>(m_Width) / static_cast<float>(m_Height);
-
-	
-
-	glm::mat4 viewMat = glm::lookAtRH(camPosition, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-	glm::mat4 projMat = glm::perspectiveRH(glm::radians(75.0f), aspectRatio, 0.01f, 2000.0f);
-	glm::mat4 viewProjMat = projMat * viewMat;
+	glm::mat4 viewProjMat = m_Camera->GetProjectionMatrix() * m_Camera->GetViewMatrix();
 
 	m_NodeRenderStack.clear();
 	uint32_t nodeID = m_RootNodeID;
 	while (nodeID)
 	{
 		Node& node = m_NodeWorld.GetNode(nodeID);
-		/*if (nodeID == m_RootNodeID)
-		{
-			float remainingDistance = glm::distance(node.GetTranslation(), camPosition);
-			std::printf("\nRemaining distance: %f\n", remainingDistance);
-		}*/
+		
 
 		m_NodeRenderStack.push_back({ &node, glm::mat4(1.0f) });
 		nodeID = node.NextSiblingID;

@@ -10,6 +10,8 @@ add_executable(vulkanPractice
                "src/Utils.h"
                "src/Utils.cpp"
                "src/Resources.h"
+               "src/Camera.h"
+               "src/Camera.cpp"
                "src/NodeWorld.h"
                "src/vmaUsage.cpp"
                "src/volkUsage.cpp"

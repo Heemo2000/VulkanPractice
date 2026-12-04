@@ -17,6 +17,7 @@
 #include<utility>
 #include "Resources.h"
 #include "NodeWorld.h"
+#include "Camera.h"
 #include <filesystem>
 #include <tinygltf/tiny_gltf_v3.h>
 
@@ -214,7 +215,6 @@ private:
 	VkDescriptorSet m_GlobalDescSet;
 	VkDescriptorSetLayout m_GlobalDescSetLayout;
 
-	float m_CamDistance = 10.0f;
-	float m_CamYaw = glm::half_pi<float>();
-	float m_CamPitch = 0.0f;
+	Camera* m_Camera;
+	bool m_LockCursor = false;
 };

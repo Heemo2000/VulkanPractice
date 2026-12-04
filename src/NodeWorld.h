@@ -58,11 +58,11 @@ public:
 	{
 		if (m_Dirty)
 		{
-			glm::mat4 matTranslate = glm::translate(glm::mat4(1), m_Translation);
-			glm::mat4 matRotate = glm::mat4_cast(m_Rotation);
-			glm::mat4 matScale = glm::translate(glm::mat4(1), m_Scale);
+			glm::mat4 translateMat = glm::translate(glm::mat4(1), m_Translation);
+			glm::mat4 rotateMat = glm::mat4_cast(m_Rotation);
+			glm::mat4 scaleMat = glm::scale(glm::mat4(1), m_Scale);
 
-			m_Transform = matTranslate * matRotate * matScale;
+			m_Transform = translateMat * rotateMat * scaleMat;
 			m_Dirty = false;
 		}
 
