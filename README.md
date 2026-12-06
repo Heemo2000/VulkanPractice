@@ -12,7 +12,7 @@ in my journey.
     <li>Vulkan SDK (Atleast version 1.4.309.0)</li>
     <li>Windows 10 or 11</li>
     <li>CMake (Atleast version 3.26)</li>
-    <li>Microsoft Visual Studio 2022 IDE</li>
+    <li>Microsoft Visual Studio 2022/2026 IDE</li>
 </ol>
 
 <br/>
@@ -24,7 +24,10 @@ in my journey.
 <ol>
     <li>Install Vulkan SDK and CMake if you haven't</li>
     <li>Clone the repository at your desired location in the computer.</li>
-    <li>At the desired location, run this command <code>cmake -B build -S .</code> <br/>This will create build folder at the desired location.</li>
+    <li>At the desired location, run this command <br/>
+        <code>cmake -B build -S .</code> <br/>
+        <code>cmake -S . -B build -G "Visual Studio 18 2026" -A x64</code>(if you are using Visual Studio 2026)<br/>
+        This will create build folder at the desired location.</li>
     <li>Open the build folder and click on VulkanPractice.sln</li>
     <li>Now you can run the application in Release and Debug mode.</li>
 </ol>
