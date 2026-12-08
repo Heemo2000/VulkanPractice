@@ -17,6 +17,7 @@
 #include<utility>
 #include "Resources.h"
 #include "NodeWorld.h"
+#include "Light.h"
 #include "Camera.h"
 #include <filesystem>
 #include <tinygltf/tiny_gltf_v3.h>
@@ -46,17 +47,7 @@ struct GPUBuffer
 	VmaAllocation Allocation = nullptr;
 };
 
-struct Texture
-{
-	uint32_t ImageID = 0;
-	uint32_t SamplerID = 0;
-};
 
-struct Material
-{
-	glm::vec4 BaseColor = glm::vec4(1, 1, 1, 1);
-	uint32_t TextureIndex = 0;
-};
 
 struct FrameResources
 {
@@ -66,15 +57,22 @@ struct FrameResources
 	VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
 	GPUBuffer IndirectDrawBuffer;
 	GPUBuffer RenderItemBuffer;
+	GPUBuffer LightBuffer;
 	VkDrawIndexedIndirectCommand* IndirectDrawPtr = nullptr;
 	RenderItem* RenderItemPtr = nullptr;
 };
 
 struct FrameConstants
 {
+
 	uint64_t VertexBufferAddress = 0;
 	uint64_t MaterialBufferAddress = 0;
 	uint64_t RenderItemsAddress = 0;
+	uint64_t LightBufferAddress = 0;
+	glm::vec3 CamPosition;
+	uint32_t NumDirLights = 0;
+	uint32_t NumPointLights = 0;
+	uint32_t NumSpotLights = 0;
 };
 
 class Application
@@ -84,6 +82,7 @@ class Application
 	constexpr static VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
 	constexpr static uint32_t MaxFramesInFlight = 3;
 	constexpr static size_t MaxTextures = 1024;
+	constexpr static size_t MaxLights = 8;
 
 public:
 	Application() = delete;
@@ -104,6 +103,7 @@ private:
 								  void* pUserData);
 
 private:
+	void UpdateLights();
 	void Render();
 
 private:
@@ -124,9 +124,10 @@ private:
 	bool CreateSyncResources();
 	bool CreateCommandBuffers();
 	bool CreateIndirectDrawBuffers();
+	bool CreateResourceBuffers();
 
 	VkCommandBuffer StartTransientCommandBuffer();
-	std::pair<uint32_t, GPUBuffer> CreateImage(VkCommandBuffer commandBuffer, unsigned char* imageData, uint32_t width, uint32_t height, int channels);
+	std::pair<uint32_t, GPUBuffer> CreateImage(VkCommandBuffer commandBuffer, const Image& image);
 	void SubmitTransientCommandBuffer(VkCommandBuffer commandBuffer);
 
 
@@ -137,13 +138,15 @@ private:
 	void UpdateTextureDescriptors();
 
 	void LoadGLTF(const std::string& fileFolder, const std::string& fileName);
-	std::vector<Image> LoadImages(tg3_model model, std::filesystem::path imagesDirPath);
-	std::vector<uint32_t> UploadImages(const std::vector<Image> images);
+	void LoadImages(tg3_model model, std::vector<Image>& images, std::filesystem::path imagesDirPath);
+	void UploadImages(const std::vector<Image>& images);
 
 	std::vector<uint32_t> LoadSamplers(const tg3_model &model);
 	std::vector<uint32_t> LoadTextures(const tg3_model& model, const std::vector<uint32_t>& imageIDs, const std::vector<uint32_t>& samplerIDs);
-	std::vector<uint32_t> LoadMaterials(const tg3_model& model, const std::vector<uint32_t> textureIDs);
+	std::vector<uint32_t> LoadMaterials(const tg3_model& model, const std::vector<uint32_t>& samplerIDs, std::vector<Image>& images);
 	std::vector<uint32_t> LoadModels(const tg3_model& model, const std::vector<uint32_t> materialIDs);
+	uint32_t NextGPUImage();
+
 
 	uint32_t ImportNode(NodeWorld& nodeWorld, const tg3_model& model, int32_t nodeIndex, uint32_t parentID, uint32_t previousSiblingID, std::vector<uint32_t>& meshIDs);
 private:
@@ -217,4 +220,13 @@ private:
 
 	Camera* m_Camera;
 	bool m_LockCursor = false;
+
+	int m_SpotLightIndex = -1;
+	std::vector<Light> m_Lights;
+	std::vector<Light> m_LightsSorted;
+	uint32_t m_NumDirLights = 0;
+	uint32_t m_NumPointLights = 0;
+	uint32_t m_NumSpotLights = 0;
+
+
 };

@@ -9,6 +9,11 @@ layout(push_constant, scalar) uniform FrameConstants
     uint64_t VertexBufferAddress;
     uint64_t MaterialBufferAddress;
     uint64_t RenderItemBufferAddress;
+    uint64_t LightsBufferAddress;
+    vec3 CamPosition;
+    uint NumDirLights;
+    uint NumPointLights;
+    uint NumSpotLights;
 } frameConstants;
 
 struct Vertex
@@ -21,18 +26,7 @@ struct Vertex
 
 layout(buffer_reference, scalar) readonly buffer VertexPtr
 {
-    Vertex vertices[];
-};
-
-struct Material
-{
-    vec4 BaseColor;
-    uint ColorTextureIndex;
-};
-
-layout(buffer_reference, scalar) readonly buffer MaterialPtr
-{
-    Material materials[];
+    Vertex Vertices[];
 };
 
 struct RenderItem
@@ -44,30 +38,29 @@ struct RenderItem
 
 layout(buffer_reference, scalar) readonly buffer RenderItemPtr
 {
-    RenderItem renderItems[];
+    RenderItem RenderItems[];
 };
 
-layout(location = 0) out vec3 outColor;
-layout(location = 1) out vec3 outNormal;
-layout(location = 2) out vec2 outUV;
-layout(location = 3) out flat uint outTextureIndex;
-layout(location = 4) out flat vec4 outMaterialBaseColor;
+layout(location = 0) out vec3 outFragW;
+layout(location = 1) out vec3 outColor;
+layout(location = 2) out vec3 outNormal;
+layout(location = 3) out vec2 outUV;
+layout(location = 4) out flat uint outMaterialIndex;
 
 void main()
 {
     VertexPtr vBuffer = VertexPtr(frameConstants.VertexBufferAddress);
-    Vertex v = vBuffer.vertices[gl_VertexIndex];
+    Vertex v = vBuffer.Vertices[gl_VertexIndex];
 
     RenderItemPtr riBuffer = RenderItemPtr(frameConstants.RenderItemBufferAddress);
-    RenderItem ri = riBuffer.renderItems[gl_InstanceIndex];
+    RenderItem ri = riBuffer.RenderItems[gl_InstanceIndex];
 
-    MaterialPtr matBuf = MaterialPtr(frameConstants.MaterialBufferAddress);
-    Material material = matBuf.materials[ri.MaterialIndex];
+    outMaterialIndex = ri.MaterialIndex;
 
     gl_Position = ri.WVP * vec4(v.Position, 1.0);
+    outFragW = (ri.WorldMatrix * vec4(v.Position, 1.0)).xyz;
     outColor = v.Color;
     outNormal = mat3x3(transpose(inverse(ri.WorldMatrix))) * v.Normal;
     outUV = v.UV;
-    outTextureIndex = material.ColorTextureIndex;
-    outMaterialBaseColor = material.BaseColor;
+    
 }

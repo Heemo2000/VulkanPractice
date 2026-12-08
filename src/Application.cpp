@@ -24,6 +24,52 @@ bool Application::Initialize()
 	m_NodeRenderStack.reserve(128);
 	m_Camera = new Camera(glm::vec3(0, 0, 0), 60.0f, 0.01f, 3000.0f);
 
+	
+	Light directionalLight;
+	directionalLight.Type = LightType::Directional;
+	directionalLight.Position = glm::vec3(0.0f);
+	directionalLight.Color = glm::vec3(1.0f);
+	directionalLight.Intensity = 1000.0f;
+	directionalLight.IntensityFactor = 0.3f;
+	directionalLight.Direction = glm::vec3(0.0f, -1.0f, -1.0f);
+
+	Light pointLight;
+	pointLight.Type = LightType::Point;
+	pointLight.Position = glm::vec3(20.0f, 0.0f, 0.0f);
+	pointLight.Color = glm::vec3(1.0f, 0.0f, 0.0f);
+	pointLight.Intensity = 8000.0f;
+	pointLight.Range = 40.0f;
+
+	Light spotLight;
+	spotLight.Type = LightType::Spot;
+	spotLight.Position = glm::vec3(-5.0f, -1.0f, 0.0f);
+	spotLight.Direction = glm::vec3(0.0f, -1.0f, 0.0f);
+	spotLight.Color = glm::vec3(1.0f, 1.0f, 1.0f);
+	spotLight.Intensity = 10000.0f;
+	spotLight.InnerConeAngle = 0.0f;
+	spotLight.OuterConeAngle = glm::radians(75.0f);
+
+	m_Lights.push_back(directionalLight);
+	m_Lights.push_back(pointLight);
+	m_Lights.push_back(spotLight);
+	m_SpotLightIndex = m_Lights.size() - 1;
+
+	for (auto& light : m_Lights)
+	{
+		if (light.Type == LightType::Directional)
+		{
+			m_NumDirLights++;
+		}
+		else if (light.Type == LightType::Point)
+		{
+			m_NumPointLights++;
+		}
+		else if (light.Type == LightType::Spot)
+		{
+			m_NumSpotLights++;
+		}
+	}
+
 	if (!CreateInstance())
 	{
 		ShowError(m_Window,"Error while creating an instance!!");
@@ -110,6 +156,12 @@ bool Application::Initialize()
 		return false;
 	}
 
+	if (!CreateResourceBuffers())
+	{
+		ShowError(m_Window, "Unable to create resource buffers!!");
+		return false;
+	}
+
 	return true;
 }
 
@@ -130,15 +182,15 @@ bool Application::LoadData()
 		.Width = 1,
 		.Height = 1,
 		.Channels = 4,
-		.Data = reinterpret_cast<unsigned char*>(&whitePixelData)
+		.Usage = ImageUsage::SRGB,
+		.Data = reinterpret_cast<unsigned char*>(&whitePixelData),
+		.GpuImageID = NextGPUImage(),
+		.SourcePath = "Fallback Image"
 	};
 
 	VkCommandBuffer whiteImageCmdBuffer = StartTransientCommandBuffer();
 	auto [whiteImageID, whiteStagingBuffer] = CreateImage(whiteImageCmdBuffer, 
-													      whitePixel.Data, 
-														  whitePixel.Width, 
-														  whitePixel.Height, 
-														  4);
+													      whitePixel);
 
 	m_WhitePixelImageID = whiteImageID;
 	SubmitTransientCommandBuffer(whiteImageCmdBuffer);
@@ -167,12 +219,13 @@ bool Application::LoadData()
 
 	m_Textures.push_back(Texture
 		{
+			.Name = "Fallback Image",
 			.ImageID = m_WhitePixelImageID,
 			.SamplerID = whiteSamplerID
 		});
 
-	LoadGLTF("mario_kart_8_deluxe_-_los_angeles_laps_tour", "scene.gltf");
-	//LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
+	//LoadGLTF("mario_kart_8_deluxe_-_los_angeles_laps_tour", "scene.gltf");
+	LoadGLTF("toy-car", "toy-car-without-cameras.gltf");
 	//LoadGLTF("toy-car", "ToyCar.gltf");
 
 	Node& root = m_NodeWorld.GetNode(m_RootNodeID);
@@ -282,6 +335,11 @@ void Application::Run()
 
 	m_Camera->SetAspectRatio(static_cast<float>(m_Width) / static_cast<float>(m_Height));
 
+	m_LightsSorted.resize(m_Lights.size());
+
+	m_Lights[m_SpotLightIndex].Position = m_Camera->GetTranslation();
+	m_Lights[m_SpotLightIndex].Direction = m_Camera->GetForward();
+
 	const bool* keys = SDL_GetKeyboardState(nullptr);
 
 
@@ -301,6 +359,7 @@ void Application::Run()
 		const float deltaTime = (nowTime - prevTime) / 1000.0f;
 		prevTime = nowTime;
 
+		
 
 		SDL_Event event{ 0 };
 		while (SDL_PollEvent(&event))
@@ -381,7 +440,16 @@ void Application::Run()
 				requiredPitch = std::clamp(requiredPitch, -pitchLimit, pitchLimit);
 				m_Camera->SetPitch(requiredPitch);
 			}
+
+			if (keys[SDL_SCANCODE_F])
+			{
+				m_Lights[m_SpotLightIndex].Intensity = (m_Lights[m_SpotLightIndex].Intensity > 0.0f) ? 0.0f : 2000.0f;
+			}
+
+			m_Lights[m_SpotLightIndex].Position = m_Camera->GetTranslation();
+			m_Lights[m_SpotLightIndex].Direction = m_Camera->GetForward();
 		}
+
 		
 
 		Render();
@@ -395,84 +463,85 @@ void Application::Shutdown()
 		vkDeviceWaitIdle(m_LogicalDevice);
 	}
 	
-	if (m_LogicalDevice != VK_NULL_HANDLE)
+	if (m_GlobalDescSetLayout != VK_NULL_HANDLE)
 	{
-		if (m_GlobalDescSetLayout != VK_NULL_HANDLE)
-		{
-			vkDestroyDescriptorSetLayout(m_LogicalDevice, m_GlobalDescSetLayout, nullptr);
-		}
-
-		if (m_DescPool != VK_NULL_HANDLE)
-		{
-			vkDestroyDescriptorPool(m_LogicalDevice, m_DescPool, nullptr);
-		}
-
-
-		for (GPUImage& image : m_Images)
-		{
-			vkDestroyImageView(m_LogicalDevice, image.View, nullptr);
-			vkDestroyImage(m_LogicalDevice, image.Image, nullptr);
-			vmaFreeMemory(m_Allocator, image.Allocation);
-		}
-
-		for (VkSampler& sampler : m_Samplers)
-		{
-			vkDestroySampler(m_LogicalDevice, sampler, nullptr);
-		}
-
-		for (GPUBuffer& buffer : m_Buffers)
-		{
-			vkDestroyBuffer(m_LogicalDevice, buffer.Buffer, nullptr);
-			vmaFreeMemory(m_Allocator, buffer.Allocation);
-		}
-
-		for (FrameResources& resources : m_FrameResources)
-		{
-			vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
-			vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
-
-			vmaUnmapMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
-			vkDestroyBuffer(m_LogicalDevice, resources.IndirectDrawBuffer.Buffer, nullptr);
-			vmaFreeMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
-
-
-			vmaUnmapMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
-			vkDestroyBuffer(m_LogicalDevice, resources.RenderItemBuffer.Buffer, nullptr);
-			vmaFreeMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
-		}
-
-		vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
-
-		if (m_TimelineSemaphore != VK_NULL_HANDLE)
-		{
-			vkDestroySemaphore(m_LogicalDevice, m_TimelineSemaphore, nullptr);
-		}
-
-
-
-		if (m_PipelineLayout != VK_NULL_HANDLE)
-		{
-			vkDestroyPipelineLayout(m_LogicalDevice, m_PipelineLayout, nullptr);
-		}
-
-		if (m_Pipeline != VK_NULL_HANDLE)
-		{
-			vkDestroyPipeline(m_LogicalDevice, m_Pipeline, nullptr);
-		}
-
-		if (m_FragmentShader != VK_NULL_HANDLE)
-		{
-			vkDestroyShaderModule(m_LogicalDevice, m_FragmentShader, nullptr);
-		}
-
-		if (m_VertexShader != VK_NULL_HANDLE)
-		{
-			vkDestroyShaderModule(m_LogicalDevice, m_VertexShader, nullptr);
-		}
-
-
-		DestroySwapchain();
+		vkDestroyDescriptorSetLayout(m_LogicalDevice, m_GlobalDescSetLayout, nullptr);
 	}
+
+	if (m_DescPool != VK_NULL_HANDLE)
+	{
+		vkDestroyDescriptorPool(m_LogicalDevice, m_DescPool, nullptr);
+	}
+
+
+	for (GPUImage& image : m_Images)
+	{
+		vkDestroyImageView(m_LogicalDevice, image.View, nullptr);
+		vkDestroyImage(m_LogicalDevice, image.Image, nullptr);
+		vmaFreeMemory(m_Allocator, image.Allocation);
+	}
+
+	for (VkSampler& sampler : m_Samplers)
+	{
+		vkDestroySampler(m_LogicalDevice, sampler, nullptr);
+	}
+
+	for (GPUBuffer& buffer : m_Buffers)
+	{
+		vkDestroyBuffer(m_LogicalDevice, buffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, buffer.Allocation);
+	}
+
+	for (FrameResources& resources : m_FrameResources)
+	{
+		vkDestroyCommandPool(m_LogicalDevice, resources.CommandPool, nullptr);
+		vkDestroySemaphore(m_LogicalDevice, resources.ImageAcquiredSemaphore, nullptr);
+
+		vmaUnmapMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+		vkDestroyBuffer(m_LogicalDevice, resources.IndirectDrawBuffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, resources.IndirectDrawBuffer.Allocation);
+
+
+		vmaUnmapMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
+		vkDestroyBuffer(m_LogicalDevice, resources.RenderItemBuffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, resources.RenderItemBuffer.Allocation);
+
+
+		vkDestroyBuffer(m_LogicalDevice, resources.LightBuffer.Buffer, nullptr);
+		vmaFreeMemory(m_Allocator, resources.LightBuffer.Allocation);
+	}
+
+	vkDestroyCommandPool(m_LogicalDevice, m_TransientCommandPool, nullptr);
+
+	if (m_TimelineSemaphore != VK_NULL_HANDLE)
+	{
+		vkDestroySemaphore(m_LogicalDevice, m_TimelineSemaphore, nullptr);
+	}
+
+
+
+	if (m_PipelineLayout != VK_NULL_HANDLE)
+	{
+		vkDestroyPipelineLayout(m_LogicalDevice, m_PipelineLayout, nullptr);
+	}
+
+	if (m_Pipeline != VK_NULL_HANDLE)
+	{
+		vkDestroyPipeline(m_LogicalDevice, m_Pipeline, nullptr);
+	}
+
+	if (m_FragmentShader != VK_NULL_HANDLE)
+	{
+		vkDestroyShaderModule(m_LogicalDevice, m_FragmentShader, nullptr);
+	}
+
+	if (m_VertexShader != VK_NULL_HANDLE)
+	{
+		vkDestroyShaderModule(m_LogicalDevice, m_VertexShader, nullptr);
+	}
+
+
+	DestroySwapchain();
 	
 
 	if (m_Allocator != nullptr)
@@ -490,12 +559,15 @@ void Application::Shutdown()
 		vkDestroySurfaceKHR(m_Instance, m_Surface, nullptr);
 	}
 
+	
 	if (m_Instance != VK_NULL_HANDLE)
 	{
 		vkDestroyInstance(m_Instance, nullptr);
 	}
 
 	volkFinalize();
+
+	delete m_Camera;
 
 	if (m_Window)
 	{
@@ -514,6 +586,11 @@ VkBool32 Application::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messa
 		std::cout << std::endl;
 	}
 	return VK_FALSE;
+}
+
+void Application::UpdateLights()
+{
+
 }
 
 void Application::Render()
@@ -734,15 +811,33 @@ void Application::Render()
 	FrameConstants frameConstants;
 	GPUBuffer& vertexBuffer = m_Buffers[m_VertexBufferID - 1];
 	GPUBuffer& materialBuffer = m_Buffers[m_MaterialBufferID - 1];
+
 	frameConstants.VertexBufferAddress = vertexBuffer.DeviceAddress;
 	frameConstants.MaterialBufferAddress = materialBuffer.DeviceAddress;
 	frameConstants.RenderItemsAddress = resource.RenderItemBuffer.DeviceAddress;
+	frameConstants.LightBufferAddress = resource.LightBuffer.DeviceAddress;
+
+	frameConstants.CamPosition = m_Camera->GetTranslation();
+
+	frameConstants.NumDirLights = m_NumDirLights;
+	frameConstants.NumPointLights = m_NumPointLights;
+	frameConstants.NumSpotLights = m_NumSpotLights;
 
 	vkCmdPushConstants(resource.CommandBuffer, m_PipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
 		0, sizeof(FrameConstants), &frameConstants);
 
 	GPUBuffer& indexBuffer = m_Buffers[m_IndexBufferID - 1];
 	vkCmdBindIndexBuffer(resource.CommandBuffer, indexBuffer.Buffer, 0, VK_INDEX_TYPE_UINT32);
+
+	std::copy(m_Lights.begin(), m_Lights.end(), m_LightsSorted.begin());
+	std::sort(m_LightsSorted.begin(), m_LightsSorted.end(),
+		[](const Light& l1, const Light& l2)
+		{
+			return static_cast<LightType>(l1.Type) < static_cast<LightType>(l2.Type);
+		});
+
+	MapCopyBufferData(resource.LightBuffer, 0, m_LightsSorted.data(), m_LightsSorted.size() * sizeof(Light));
+
 
 	//Began dynamic rendering
 	vkCmdBeginRendering(resource.CommandBuffer, &renderingInfo);
@@ -1930,6 +2025,27 @@ bool Application::CreateIndirectDrawBuffers()
 	return true;
 }
 
+bool Application::CreateResourceBuffers()
+{
+	uint32_t i = 0;
+	for (FrameResources& resource : m_FrameResources)
+	{
+		const size_t bufferSize = MaxLights * sizeof(Light);
+		resource.LightBuffer = CreateBuffer(VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+			VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT,
+			bufferSize,
+			true,
+			VMA_MEMORY_USAGE_AUTO);
+
+		if (!resource.LightBuffer.Buffer)
+		{
+			ShowError(m_Window, std::format("Failed to create light buffer at index {0}", i));
+		}
+		i++;
+	}
+	return true;
+}
+
 VkCommandBuffer Application::StartTransientCommandBuffer()
 {
 	VkCommandBufferAllocateInfo commandAllocateInfo
@@ -1963,15 +2079,15 @@ VkCommandBuffer Application::StartTransientCommandBuffer()
 	return commandBuffer;
 }
 
-std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandBuffer, unsigned char* imageData, uint32_t width, uint32_t height, int channels)
+std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandBuffer, const Image& image)
 {
-	VkFormat imageFormat = VK_FORMAT_R8G8B8A8_SRGB;
+	VkFormat imageFormat = (image.Usage == ImageUsage::SRGB) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
 	VkImageCreateInfo imageInfo
 	{
 		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
 		.imageType = VK_IMAGE_TYPE_2D,
 		.format = imageFormat,
-		.extent { .width = width, .height = height, .depth = 1},
+		.extent { .width = static_cast<uint32_t>(image.Width), .height = static_cast<uint32_t>(image.Height), .depth = 1},
 		.mipLevels = 1,
 		.arrayLayers = 1,
 		.samples = VK_SAMPLE_COUNT_1_BIT,
@@ -1981,7 +2097,7 @@ std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandB
 	};
 
 	VmaAllocationCreateInfo allocInfo{ .usage = VMA_MEMORY_USAGE_AUTO };
-	GPUImage gpuImage;
+	GPUImage &gpuImage = m_Images[image.GpuImageID - 1];
 	if (vmaCreateImage(m_Allocator, &imageInfo, &allocInfo, &gpuImage.Image, &gpuImage.Allocation, nullptr) != VK_SUCCESS)
 	{
 		ShowError(m_Window, "Failed to create an image!!");
@@ -2054,14 +2170,15 @@ std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandB
 
 	vkCmdPipelineBarrier2(commandBuffer, &transferDepInfo);
 
-	const size_t byteSize = width * height * channels;
+	const size_t byteSize = image.Width * image.Height * 4;
 	GPUBuffer stageBuffer = CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT, byteSize, true, VMA_MEMORY_USAGE_AUTO_PREFER_HOST);
-	MapCopyBufferData(stageBuffer, 0, imageData, byteSize);
+	MapCopyBufferData(stageBuffer, 0, image.Data, byteSize);
+
 
 	VkBufferImageCopy bufferImageCopy
 	{
 		.imageSubresource { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
-		.imageExtent { .width = width, .height = height, .depth = 1}
+		.imageExtent { .width = static_cast<uint32_t>(image.Width), .height = static_cast<uint32_t>(image.Height), .depth = 1}
 	};
 
 	vkCmdCopyBufferToImage(commandBuffer, stageBuffer.Buffer, gpuImage.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bufferImageCopy);
@@ -2095,7 +2212,6 @@ std::pair<uint32_t, GPUBuffer> Application::CreateImage(VkCommandBuffer commandB
 
 	vkCmdPipelineBarrier2(commandBuffer, &shaderReadDepInfo);
 
-	m_Images.push_back(gpuImage);
 	const uint32_t imageID = m_Images.size();
 	return { imageID, stageBuffer };
 }
@@ -2179,6 +2295,8 @@ void Application::UpdateTextureDescriptors()
 
 	for (const Texture &texture: m_Textures)
 	{
+		GPUImage& gpuImage = m_Images[texture.ImageID - 1];
+		assert(gpuImage.Image != VK_NULL_HANDLE && gpuImage.View != VK_NULL_HANDLE && "Invalid GPU Image Handles");
 		imageDescriptors.push_back(
 			{
 				.sampler = m_Samplers[texture.SamplerID - 1],
@@ -2253,20 +2371,26 @@ void Application::LoadGLTF(const std::string& fileFolder, const std::string& fil
 
 	tg3_error_stack_free(&errors);
 
+	std::vector<uint32_t> samplerIDs = LoadSamplers(model);
+	std::vector<Image> images(model.images_count);
+	std::vector<uint32_t> materialIDs = LoadMaterials(model, samplerIDs, images);
+
 	std::filesystem::path imagesDirPath = modelFolderPath;
-	std::vector<Image> images = LoadImages(model, imagesDirPath);
-	std::vector<uint32_t> imageIDs = UploadImages(images);
+
+	LoadImages(model, images, imagesDirPath);
+
+	UploadImages(images);
 
 	for (const Image& image : images)
 	{
-		stbi_image_free(image.Data);
+		if (image.Data)
+		{
+			stbi_image_free(image.Data);
+		}
 	}
 
-	std::vector<uint32_t> samplerIDs = LoadSamplers(model);
-	std::vector<uint32_t> textureIDs = LoadTextures(model, imageIDs, samplerIDs);
-	std::vector<uint32_t> materialIDs = LoadMaterials(model, textureIDs);
 	std::vector<uint32_t> meshIDs = LoadModels(model, materialIDs);
-
+	
 	const tg3_scene* scene = &model.scenes[model.default_scene != -1 ? model.default_scene : 0];
 
 	for (int i = 0; i < scene->nodes_count; i++)
@@ -2288,46 +2412,46 @@ void Application::LoadGLTF(const std::string& fileFolder, const std::string& fil
 }
 
 
-std::vector<Image> Application::LoadImages(tg3_model model, std::filesystem::path imagesDirPath)
+void Application::LoadImages(tg3_model model, std::vector<Image>& images, std::filesystem::path imagesDirPath)
 {
-	std::vector<Image> images(model.images_count);
+	
 	for (int i = 0; i < model.images_count; i++)
 	{
 		Image& image = images[i];
-		std::filesystem::path imagePath = imagesDirPath / model.images[i].uri.data;
-		std::printf("Loading image %d / %d : %s  \n", i + 1, model.images_count, model.images[i].uri.data);
-
-		image.Data = stbi_load(imagePath.string().c_str(), &image.Width, &image.Height, &image.Channels, 4);
-
-		if (!image.Data)
+		if (image.Usage != ImageUsage::Unknown)
 		{
-			ShowError(m_Window, std::format("Error while loading image : {}\n", imagePath.string()));
-		}
-	}
+			std::filesystem::path imagePath = imagesDirPath / model.images[i].uri.data;
+			std::printf("Loading image %d / %d : %s  \n", i + 1, model.images_count, model.images[i].uri.data);
 
-	return images;
+			image.Data = stbi_load(imagePath.string().c_str(), &image.Width, &image.Height, &image.Channels, 4);
+			image.SourcePath = imagePath.string();
+
+			if (!image.Data)
+			{
+				ShowError(m_Window, std::format("Error while loading image : {}\n", imagePath.string()));
+			}
+		}
+		else
+		{
+			std::printf("Skipping image %d / %d : %s \n", i + 1, model.images_count, model.images[i].uri.data);
+		}
+		
+	}
 }
 
-std::vector<uint32_t> Application::UploadImages(const std::vector<Image> images)
+void Application::UploadImages(const std::vector<Image>& images)
 {
 	VkCommandBuffer commandBuffer = StartTransientCommandBuffer();
 	std::vector<GPUBuffer> stagingBuffers;
 	stagingBuffers.reserve(images.size());
 
-	std::vector<uint32_t> imageIDs(images.size());
-
 	for (int i = 0; i < images.size(); i++)
 	{
 		const Image& image = images[i];
-		if (image.Data)
+		if (image.Data && image.Usage != ImageUsage::Unknown)
 		{
-			auto [imageID, stagingTextureBuffer] = CreateImage(commandBuffer, image.Data, image.Width, image.Height, 4);
-			imageIDs[i] = imageID;
+			auto [imageID, stagingTextureBuffer] = CreateImage(commandBuffer, image);
 			stagingBuffers.push_back(stagingTextureBuffer);
-		}
-		else
-		{
-			imageIDs[i] = m_WhitePixelImageID;
 		}
 	}
 
@@ -2337,8 +2461,6 @@ std::vector<uint32_t> Application::UploadImages(const std::vector<Image> images)
 	{
 		vmaDestroyBuffer(m_Allocator, stagingBuffer.Buffer, stagingBuffer.Allocation);
 	}
-
-	return imageIDs;
 }
 
 std::vector<uint32_t> Application::LoadSamplers(const tg3_model &model)
@@ -2422,24 +2544,57 @@ std::vector<uint32_t> Application::LoadTextures(const tg3_model& model, const st
 	return textureIDs;
 }
 
-std::vector<uint32_t> Application::LoadMaterials(const tg3_model& model, const std::vector<uint32_t> textureIDs)
+std::vector<uint32_t> Application::LoadMaterials(const tg3_model& model, const std::vector<uint32_t>& samplerIDs, std::vector<Image>& images)
 {
 	std::vector<uint32_t> materialIDs(model.materials_count);
 	for (int i = 0; i < model.materials_count; i++)
 	{
 		const tg3_material* material = &model.materials[i];
+		Material mat;
+		mat.BaseColor = glm::vec4(material->pbr_metallic_roughness.base_color_factor[0],
+			material->pbr_metallic_roughness.base_color_factor[1],
+			material->pbr_metallic_roughness.base_color_factor[2],
+			material->pbr_metallic_roughness.base_color_factor[3]);
 
-		m_Materials.push_back(Material
+		mat.Roughness = material->pbr_metallic_roughness.roughness_factor;
+
+		const auto processTexture = [this, &images, &samplerIDs](const tg3_texture& tex, ImageUsage imageUsage)
 			{
-				.BaseColor = glm::vec4(material->pbr_metallic_roughness.base_color_factor[0],
-									   material->pbr_metallic_roughness.base_color_factor[1],
-									   material->pbr_metallic_roughness.base_color_factor[2],
-									   material->pbr_metallic_roughness.base_color_factor[3]),
+				assert(m_Textures.size() < MaxTextures && "Exceeding max texture count");
 
-				.TextureIndex = material->pbr_metallic_roughness.base_color_texture.index != -1 ?
-								textureIDs[material->pbr_metallic_roughness.base_color_texture.index] - 1 :
-								0
-			});
+				Image& image = images[tex.source];
+				image.Usage = imageUsage;
+
+				if (!image.GpuImageID)
+				{
+					image.GpuImageID = NextGPUImage();
+				}
+
+				uint32_t textureIndex = m_Textures.size();
+				m_Textures.push_back(Texture
+					{
+						.Name = tex.name.data != nullptr ? tex.name.data : "",
+						.ImageID = image.GpuImageID,
+						.SamplerID = samplerIDs[tex.sampler]
+					});
+
+				return textureIndex;
+			};
+
+		
+		if (material->pbr_metallic_roughness.base_color_texture.index != -1)
+		{
+			const tg3_texture& tex = model.textures[material->pbr_metallic_roughness.base_color_texture.index];
+			mat.BaseColorTextureIndex = processTexture(tex, ImageUsage::SRGB);
+		}
+
+		if (material->pbr_metallic_roughness.metallic_roughness_texture.index != -1)
+		{
+			const tg3_texture& tex = model.textures[material->pbr_metallic_roughness.metallic_roughness_texture.index];
+			mat.MetallicRoughnessTextureIndex = processTexture(tex, ImageUsage::NonColor);
+		}
+
+		m_Materials.push_back(mat);
 
 		materialIDs[i] = m_Materials.size();
 	}
@@ -2562,6 +2717,12 @@ std::vector<uint32_t> Application::LoadModels(const tg3_model& model, const std:
 		meshIDs[i] = m_Meshes.size();
 	}
 	return meshIDs;
+}
+
+uint32_t Application::NextGPUImage()
+{
+	m_Images.push_back(GPUImage{});
+	return static_cast<uint32_t>(m_Images.size());
 }
 
 uint32_t Application::ImportNode(NodeWorld& nodeWorld, const tg3_model& model, int32_t nodeIndex, uint32_t parentID, uint32_t previousSiblingID, std::vector<uint32_t>& meshIDs)

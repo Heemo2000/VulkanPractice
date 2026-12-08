@@ -13,6 +13,7 @@ add_executable(vulkanPractice
                "src/Camera.h"
                "src/Camera.cpp"
                "src/NodeWorld.h"
+               "src/Light.h"
                "src/vmaUsage.cpp"
                "src/volkUsage.cpp"
                "src/ext/tinygltf/tiny_gltf_v3.c"
