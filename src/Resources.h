@@ -54,7 +54,7 @@ struct Texture
 struct Material
 {
 	glm::vec4 BaseColor = glm::vec4(1, 1, 1, 1);
-	float Roughness;
+	float Roughness = 0.0f;
 	uint32_t BaseColorTextureIndex = 0;
 	uint32_t MetallicRoughnessTextureIndex = 0;
 };

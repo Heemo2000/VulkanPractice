@@ -2,7 +2,7 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-
+#include "Transform.h"
 class Camera
 {
 public:
@@ -31,13 +31,7 @@ private:
 	float m_NearPlane = 0.01f;
 	float m_FarPlane = 1000.0f;
 	
-	glm::vec3 m_Right = glm::vec3(1, 0, 0);
-	glm::vec3 m_Up = glm::vec3(0, 1, 0);
-	glm::vec3 m_Forward = glm::vec3(0, 0, -1);
-	float m_Pitch = 0.0f;
-	float m_Yaw = 0.0f;
-
-	glm::vec3 m_Translation = glm::vec3(0, 0, 0);
+	Transform m_Transform;
 
 	glm::mat4 m_ProjectionMat = glm::mat4(1.0);
 	glm::mat4 m_ViewMat = glm::mat4(1.0);

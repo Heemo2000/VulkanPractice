@@ -4,23 +4,25 @@
 #include<glm/gtx/matrix_decompose.hpp>
 
 Camera::Camera(glm::vec3 initialTranslation, float fovY, float nearPlane, float farPlane) :
-	m_Translation(initialTranslation),
+	m_Transform(initialTranslation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f, 1.0f, 1.0f)),
 	m_FovY(fovY),
 	m_NearPlane(nearPlane),
-	m_FarPlane(farPlane)
+	m_FarPlane(farPlane),
+	m_DirtyProjection(true),
+	m_DirtyView(true)
 {
 
 }
 
 void Camera::SetPitch(const float& pitch)
 {
-	m_Pitch = pitch;
+	m_Transform.SetPitch(pitch);
 	m_DirtyView = true;
 }
 
 void Camera::SetYaw(const float& yaw)
 {
-	m_Yaw = yaw;
+	m_Transform.SetYaw(yaw);
 	m_DirtyView = true;
 }
 
@@ -32,7 +34,7 @@ void Camera::SetAspectRatio(const float& aspectRatio)
 
 void Camera::SetTranslation(const glm::vec3& translation)
 {
-	m_Translation = translation;
+	m_Transform.SetPosition(translation);
 	m_DirtyView = true;
 }
 
@@ -50,15 +52,7 @@ glm::mat4 Camera::GetViewMatrix()
 {
 	if (m_DirtyView)
 	{
-		glm::quat rotation = glm::quat(glm::vec3(m_Pitch, m_Yaw, 0.0f));
-
-		glm::mat3 rotationMat = glm::mat3_cast(rotation);
-
-		m_Right = rotationMat[0];
-		m_Up = rotationMat[1];
-		m_Forward = -rotationMat[2];
-
-		m_ViewMat = glm::mat4_cast(glm::conjugate(rotation)) * glm::translate(glm::mat4(1.0f), -m_Translation);
+		m_ViewMat = m_Transform.GetTransformMat() / m_Transform.GetScaleMat();
 		m_DirtyView = false;
 	}
 	return m_ViewMat;
@@ -66,31 +60,31 @@ glm::mat4 Camera::GetViewMatrix()
 
 float Camera::GetPitch()
 {
-	return m_Pitch;
+	return m_Transform.GetPitch();
 }
 
 float Camera::GetYaw()
 {
-	return m_Yaw;
+	return m_Transform.GetYaw();
 }
 
 glm::vec3 Camera::GetRight()
 {
-	return m_Right;
+	return m_Transform.GetRight();
 }
 
 glm::vec3 Camera::GetForward()
 {
-	return m_Forward;
+	return m_Transform.GetForward();
 }
 
 glm::vec3 Camera::GetUp()
 {
-	return m_Up;
+	return m_Transform.GetUp();
 }
 
 glm::vec3 Camera::GetTranslation()
 {	
-	return m_Translation;
+	return m_Transform.GetPosition();
 }
 

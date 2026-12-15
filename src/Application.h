@@ -19,61 +19,13 @@
 #include "NodeWorld.h"
 #include "Light.h"
 #include "Camera.h"
+#include "VulkanResources.h"
 #include <filesystem>
 #include <tinygltf/tiny_gltf_v3.h>
 
 
 
-struct RenderItem
-{
-	glm::mat4 WVP;
-	glm::mat4 WorldMatrix;
-	uint32_t MaterialIndex = 0;
-};
 
-
-
-struct GPUImage
-{
-	VkImage Image;
-	VkImageView View;
-	VmaAllocation Allocation = nullptr;
-};
-
-struct GPUBuffer
-{
-	VkBuffer Buffer = VK_NULL_HANDLE;
-	uint64_t DeviceAddress = 0;
-	VmaAllocation Allocation = nullptr;
-};
-
-
-
-struct FrameResources
-{
-	VkCommandPool CommandPool = VK_NULL_HANDLE;
-	VkCommandBuffer CommandBuffer = VK_NULL_HANDLE;
-	VkSemaphore ImageAcquiredSemaphore = VK_NULL_HANDLE;
-	VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
-	GPUBuffer IndirectDrawBuffer;
-	GPUBuffer RenderItemBuffer;
-	GPUBuffer LightBuffer;
-	VkDrawIndexedIndirectCommand* IndirectDrawPtr = nullptr;
-	RenderItem* RenderItemPtr = nullptr;
-};
-
-struct FrameConstants
-{
-
-	uint64_t VertexBufferAddress = 0;
-	uint64_t MaterialBufferAddress = 0;
-	uint64_t RenderItemsAddress = 0;
-	uint64_t LightBufferAddress = 0;
-	glm::vec3 CamPosition;
-	uint32_t NumDirLights = 0;
-	uint32_t NumPointLights = 0;
-	uint32_t NumSpotLights = 0;
-};
 
 class Application
 {
@@ -103,7 +55,6 @@ private:
 								  void* pUserData);
 
 private:
-	void UpdateLights();
 	void Render();
 
 private:

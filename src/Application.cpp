@@ -588,10 +588,6 @@ VkBool32 Application::DebugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT messa
 	return VK_FALSE;
 }
 
-void Application::UpdateLights()
-{
-
-}
 
 void Application::Render()
 {
@@ -2040,6 +2036,7 @@ bool Application::CreateResourceBuffers()
 		if (!resource.LightBuffer.Buffer)
 		{
 			ShowError(m_Window, std::format("Failed to create light buffer at index {0}", i));
+			return false;
 		}
 		i++;
 	}

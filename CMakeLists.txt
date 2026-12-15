@@ -16,6 +16,16 @@ add_executable(vulkanPractice
                "src/Light.h"
                "src/vmaUsage.cpp"
                "src/volkUsage.cpp"
+               "src/VulkanResources.h"
+               "src/Transform.h"
+               "src/Transform.cpp"
+               "src/ParticleSystemTest.h"
+               "src/ParticleSystemTest.cpp"
+               "src/particle_system_management/ParticleResources.h"
+               "src/particle_system_management/ParticleSystem.h"
+               "src/particle_system_management/ParticleSystem.cpp"
+               "src/particle_system_management/Particle.h"
+               "src/particle_system_management/Particle.cpp"
                "src/ext/tinygltf/tiny_gltf_v3.c"
                "src/ext/stb_image/stb_image.cpp")
 
